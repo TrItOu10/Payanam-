@@ -1,0 +1,6 @@
+{
+  "name": "Payanam — Indian Logistics Simulator",
+  "description": "Mobile-first Indian logistics and transport business simulation game with real Indian commercial vehicles, 60+ cities, dynamic freight economics, and an interactive map of India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

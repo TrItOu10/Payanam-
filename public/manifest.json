@@ -1,0 +1,39 @@
+{
+  "id": "/",
+  "name": "Payanam — Indian Logistics Simulator",
+  "short_name": "Payanam",
+  "description": "Offline-first Indian & International logistics and transport business simulation with real commercial fleets, projected India and World maps, cross-docking, and EV carbon credits.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0B111A",
+  "background_color": "#0B111A",
+  "categories": ["games", "simulation", "strategy"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
