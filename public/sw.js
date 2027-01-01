@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'payanam-pwa-v2';
+const CACHE_VERSION = 'payanam-pwa-v3';
 const BASE_PATH = new URL('./', self.location.href).pathname;
 const INDEX_URL = `${BASE_PATH}index.html`;
 const APP_SHELL_ASSETS = [
@@ -49,10 +49,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // Never intercept dev HMR/websocket requests
-  if (url.pathname.startsWith('/@') || url.pathname.includes('hot-update')) return;
+  // Never intercept Vite dev server modules, HMR, or dependency pre-bundles
+  if (
+    url.pathname.startsWith('/@') ||
+    url.pathname.includes('/src/') ||
+    url.pathname.includes('/node_modules/') ||
+    url.pathname.includes('hot-update') ||
+    url.searchParams.has('v')
+  ) {
+    return;
+  }
 
-  // HTML navigations: Network-first with cached app shell fallback for offline launches
+  // HTML navigations: Network-first with cached app shell fallback
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -63,12 +71,15 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(INDEX_URL).then((cached) => cached || caches.match(BASE_PATH)))
+        .catch(async () => {
+          const cached = (await caches.match(INDEX_URL)) || (await caches.match(BASE_PATH));
+          return cached || Response.error();
+        })
     );
     return;
   }
 
-  // Google Fonts: Cache-first (long-lived static assets)
+  // Google Fonts: Cache-first
   if (
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com'
@@ -84,26 +95,28 @@ self.addEventListener('fetch', (event) => {
             }
             return response;
           })
-          .catch(() => cached);
+          .catch(() => Response.error());
       })
     );
     return;
   }
 
-  // Same-origin app assets (JS, CSS, SVG, PNG, JSON): Stale-while-revalidate
+  // Same-origin production static assets: Stale-while-revalidate (never return undefined)
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
-            }
-            return response;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
+        const networkFetch = fetch(request).then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        });
+        if (cached) {
+          networkFetch.catch(() => undefined);
+          return cached;
+        }
+        return networkFetch.catch(() => Response.error());
       })
     );
   }
