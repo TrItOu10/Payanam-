@@ -6,7 +6,7 @@ createRoot(document.getElementById('root')!).render(<App />);
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
       // Silently ignore registration failures in unsupported/restricted preview iframes
     });
   });

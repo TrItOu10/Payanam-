@@ -1,13 +1,15 @@
-const CACHE_VERSION = 'payanam-pwa-v1';
+const CACHE_VERSION = 'payanam-pwa-v2';
+const BASE_PATH = new URL('./', self.location.href).pathname;
+const INDEX_URL = `${BASE_PATH}index.html`;
 const APP_SHELL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
-  '/apple-touch-icon.png',
+  BASE_PATH,
+  INDEX_URL,
+  `${BASE_PATH}manifest.json`,
+  `${BASE_PATH}icon.svg`,
+  `${BASE_PATH}pwa-192x192.png`,
+  `${BASE_PATH}pwa-512x512.png`,
+  `${BASE_PATH}pwa-maskable-512x512.png`,
+  `${BASE_PATH}apple-touch-icon.png`,
 ];
 
 self.addEventListener('install', (event) => {
@@ -57,11 +59,11 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('/index.html', copy));
+            caches.open(CACHE_VERSION).then((cache) => cache.put(INDEX_URL, copy));
           }
           return response;
         })
-        .catch(() => caches.match('/index.html').then((cached) => cached || caches.match('/')))
+        .catch(() => caches.match(INDEX_URL).then((cached) => cached || caches.match(BASE_PATH)))
     );
     return;
   }
