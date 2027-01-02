@@ -33,6 +33,19 @@ export type FuelType = 'diesel' | 'petrol' | 'ev' | 'electric_rail' | 'marine_fu
 
 export type ContractKind = 'freight' | 'passenger';
 
+export type VehicleSpecialty = 'general' | 'reefer' | 'tanker' | 'flatbed' | 'ev_van' | 'passenger' | 'rail' | 'sea' | 'air';
+
+export type CargoSpecialty =
+  | 'general'
+  | 'cold_chain'
+  | 'tanker'
+  | 'flatbed'
+  | 'express'
+  | 'passenger'
+  | 'rail'
+  | 'sea'
+  | 'air';
+
 export type GameSpeed = 0 | 1 | 2 | 5 | 10;
 
 export type NavTab =
@@ -116,6 +129,7 @@ export interface VehicleCatalogItem {
   isEv?: boolean;
   batteryRangeKm?: number;
   chargeHoursBase?: number;
+  specialty?: VehicleSpecialty;
 }
 
 export interface Driver {
@@ -161,6 +175,7 @@ export interface OwnedVehicle {
   purchasedAtHours: number;
   activeTripId?: string;
   batteryPct?: number; // 0–100 for EVs
+  hubId?: string; // schema v4 explicit home/assigned hub slot ID (synced with homeHubId)
 }
 
 export interface Contract {
@@ -200,6 +215,11 @@ export interface Contract {
   negotiated?: boolean;
   isDirectOffer?: boolean;
   isNegotiationLocked?: boolean;
+  cargoType?: CargoSpecialty;
+  requiredSpecialty?: VehicleSpecialty;
+  specialtyBonusPct?: number;
+  routeStops?: string[];
+  seatOccupancyPct?: number;
 }
 
 export interface ActiveTrip {
@@ -253,6 +273,12 @@ export interface ActiveTrip {
   projectId?: string;
   projectTonnes?: number;
   fxLockedRateDeltaPct?: number;
+  routeStops?: string[];
+  currentStopIndex?: number;
+  seatOccupancyPct?: number;
+  isScheduledBus?: boolean;
+  scheduleId?: string;
+  relocateToHomeHubId?: string;
 }
 
 export interface StagedCargoItem {
@@ -580,15 +606,29 @@ export interface RoutePreviewData {
   estNetProfitInr: number;
 }
 
+export interface BusSchedule {
+  id: string;
+  vehicleUid: string;
+  originCityId: string;
+  stopCityId?: string;
+  destinationCityId: string;
+  departureHour: number; // 0–23
+  enabled: boolean;
+  lastRunDay: number;
+  lastOccupancyPct?: number;
+  lastRevenueInr?: number;
+  runsCompleted: number;
+}
+
 export interface SaveEnvelopeV2 {
-  schemaVersion: 2 | 3;
+  schemaVersion: 2 | 3 | 4;
   savedAt: string;
   data: GameState;
 }
 
 export interface GameState {
   version: number;
-  schemaVersion: 2 | 3;
+  schemaVersion: 2 | 3 | 4;
   initialized: boolean;
   companyName: string;
   currency: CurrencyCode;
@@ -639,4 +679,7 @@ export interface GameState {
   fxSpotMultiplier: number; // fluctuates gently around 1.0 for international FX hedging
   lastInboxCheckHours: number;
   lastProjectCheckHours: number;
+  // Schema v4 fleet, scheduling & market polish
+  pinnedContractIds: string[];
+  busSchedules: BusSchedule[];
 }

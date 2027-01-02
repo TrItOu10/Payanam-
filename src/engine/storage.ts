@@ -38,9 +38,9 @@ export function migrateGameState(rawInput: unknown): GameState | null {
     if (!rawInput || typeof rawInput !== 'object') return null;
     const obj = rawInput as Record<string, unknown>;
 
-    // Unwrap schemaVersion 2 or 3 envelope if present
+    // Unwrap schemaVersion 2, 3, or 4 envelope if present
     const isEnvelope =
-      (obj.schemaVersion === 2 || obj.schemaVersion === 3) &&
+      (obj.schemaVersion === 2 || obj.schemaVersion === 3 || obj.schemaVersion === 4) &&
       obj.data &&
       typeof obj.data === 'object';
     const parsed = (isEnvelope ? obj.data : obj) as Partial<GameState>;
@@ -60,38 +60,44 @@ export function migrateGameState(rawInput: unknown): GameState | null {
     const hq = parsed.hqCityId;
     const simHours = typeof parsed.simHours === 'number' ? parsed.simHours : 8;
 
-    const migratedVehicles: OwnedVehicle[] = parsed.vehicles.map((v) => ({
-      ...v,
-      homeHubId: v.homeHubId || hq,
-      status: migrateStatus(v.status as string),
-      returnPolicy: migrateReturnPolicy(v.returnPolicy),
-      queuedContractId: v.queuedContractId ?? null,
-      totalCostInr: typeof v.totalCostInr === 'number' ? v.totalCostInr : 0,
-      totalBusyHours: typeof v.totalBusyHours === 'number' ? v.totalBusyHours : 0,
-      batteryPct: typeof v.batteryPct === 'number' ? v.batteryPct : 100,
-      driver: {
-        name: v.driver?.name ?? 'Driver',
-        experienceYears: v.driver?.experienceYears ?? 4,
-        rating: v.driver?.rating ?? 4.0,
-        dailySalaryInr: v.driver?.dailySalaryInr ?? 500,
-        skillLevel: v.driver?.skillLevel ?? 'Rookie',
-        xpKm: typeof v.driver?.xpKm === 'number' ? v.driver.xpKm : Math.round(v.odometerKm ?? 0),
-        cleanDeliveries:
-          typeof v.driver?.cleanDeliveries === 'number'
-            ? v.driver.cleanDeliveries
-            : Math.round(v.tripsCompleted ?? 0),
-        fatigue: typeof v.driver?.fatigue === 'number' ? v.driver.fatigue : 0,
-      },
-      purchasedAtHours:
-        typeof v.purchasedAtHours === 'number'
-          ? v.purchasedAtHours
-          : Math.max(0, (v.purchasedDay - 1) * 24),
-    }));
+    const ownedHubIds = new Set((parsed.hubs ?? []).map((h) => h.cityId));
+    const migratedVehicles: OwnedVehicle[] = parsed.vehicles.map((v) => {
+      const candidateHub = v.hubId || v.homeHubId || hq;
+      const resolvedHub = ownedHubIds.has(candidateHub) ? candidateHub : hq;
+      return {
+        ...v,
+        homeHubId: resolvedHub,
+        hubId: resolvedHub,
+        status: migrateStatus(v.status as string),
+        returnPolicy: migrateReturnPolicy(v.returnPolicy),
+        queuedContractId: v.queuedContractId ?? null,
+        totalCostInr: typeof v.totalCostInr === 'number' ? v.totalCostInr : 0,
+        totalBusyHours: typeof v.totalBusyHours === 'number' ? v.totalBusyHours : 0,
+        batteryPct: typeof v.batteryPct === 'number' ? v.batteryPct : 100,
+        driver: {
+          name: v.driver?.name ?? 'Driver',
+          experienceYears: v.driver?.experienceYears ?? 4,
+          rating: v.driver?.rating ?? 4.0,
+          dailySalaryInr: v.driver?.dailySalaryInr ?? 500,
+          skillLevel: v.driver?.skillLevel ?? 'Rookie',
+          xpKm: typeof v.driver?.xpKm === 'number' ? v.driver.xpKm : Math.round(v.odometerKm ?? 0),
+          cleanDeliveries:
+            typeof v.driver?.cleanDeliveries === 'number'
+              ? v.driver.cleanDeliveries
+              : Math.round(v.tripsCompleted ?? 0),
+          fatigue: typeof v.driver?.fatigue === 'number' ? v.driver.fatigue : 0,
+        },
+        purchasedAtHours:
+          typeof v.purchasedAtHours === 'number'
+            ? v.purchasedAtHours
+            : Math.max(0, (v.purchasedDay - 1) * 24),
+      };
+    });
 
     return {
       ...(parsed as GameState),
-      version: 3,
-      schemaVersion: 3,
+      version: 4,
+      schemaVersion: 4,
       initialized: true,
       simHours,
       fuelPricesInr: {
@@ -190,6 +196,8 @@ export function migrateGameState(rawInput: unknown): GameState | null {
         typeof parsed.lastInboxCheckHours === 'number' ? parsed.lastInboxCheckHours : simHours,
       lastProjectCheckHours:
         typeof parsed.lastProjectCheckHours === 'number' ? parsed.lastProjectCheckHours : simHours,
+      pinnedContractIds: Array.isArray(parsed.pinnedContractIds) ? parsed.pinnedContractIds : [],
+      busSchedules: Array.isArray(parsed.busSchedules) ? parsed.busSchedules : [],
       toasts: [],
     };
   } catch {
@@ -200,11 +208,11 @@ export function migrateGameState(rawInput: unknown): GameState | null {
 export function saveGameToStorage(state: GameState): void {
   try {
     const envelope: SaveEnvelopeV2 = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       savedAt: new Date().toISOString(),
       data: {
         ...state,
-        schemaVersion: 3,
+        schemaVersion: 4,
         inboxMessages: (state.inboxMessages ?? []).slice(0, 25),
         toasts: [],
       },
@@ -247,11 +255,11 @@ export function clearGameStorage(): void {
 
 export function exportGameAsJson(state: GameState): void {
   const envelope: SaveEnvelopeV2 = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     savedAt: new Date().toISOString(),
     data: {
       ...state,
-      schemaVersion: 3,
+      schemaVersion: 4,
       inboxMessages: (state.inboxMessages ?? []).slice(0, 25),
       toasts: [],
     },
@@ -261,7 +269,7 @@ export function exportGameAsJson(state: GameState): void {
   const a = document.createElement('a');
   const slug = state.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'payanam';
   a.href = url;
-  a.download = `${slug}-save-v3.json`;
+  a.download = `${slug}-save-v4.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

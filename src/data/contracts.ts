@@ -9,6 +9,7 @@ import {
   getModeAvailabilityError,
 } from './cities';
 import {
+  CargoSpecialty,
   Contract,
   ContractKind,
   DynamicWorldEvent,
@@ -18,6 +19,7 @@ import {
   OwnedVehicle,
   TransportMode,
   VehicleCategory,
+  VehicleSpecialty,
 } from '../types/game';
 import { CATEGORY_META_MAP, VEHICLE_MAP } from './vehicles';
 
@@ -74,57 +76,67 @@ export const LOAN_OFFERS: LoanOffer[] = [
   { id: 'global-expansion', label: 'Global Trade Line', principalInr: 120000000, annualInterestPct: 8.2, termDays: 210, minReputation: 4.0, minNetWorthInr: 150000000 },
 ];
 
-const LOCAL_CARGO_BY_CATEGORY: Record<VehicleCategory, { cargo: string; title: string }[]> = {
+interface CargoTemplate {
+  cargo: string;
+  title: string;
+  cargoType: CargoSpecialty;
+  requiredSpecialty?: VehicleSpecialty;
+  specialtyBonusPct?: number;
+}
+
+const LOCAL_CARGO_BY_CATEGORY: Record<VehicleCategory, CargoTemplate[]> = {
   mini: [
-    { cargo: 'FMCG', title: 'Kirana & Retail Parcels' },
-    { cargo: 'E-Commerce', title: 'Last-Mile Hub Transfer' },
-    { cargo: 'Produce', title: 'Mandi Fresh Vegetables' },
-    { cargo: 'Hardware', title: 'Electricals & Fittings' },
-    { cargo: 'Dairy', title: 'Morning Milk & Cold Crates' },
-    { cargo: 'Textiles', title: 'Boutique Garment Cartons' },
-    { cargo: 'Pharma', title: 'Clinic Medicine Supply' },
+    { cargo: 'FMCG', title: 'Kirana & Retail Parcels', cargoType: 'general' },
+    { cargo: 'E-Commerce', title: 'Express Parcel Drop', cargoType: 'express' },
+    { cargo: 'Produce', title: 'Mandi Fresh Vegetables', cargoType: 'general' },
+    { cargo: 'Hardware', title: 'Electricals & Fittings', cargoType: 'general' },
+    { cargo: 'Dairy', title: 'Morning Milk & Cold Crates', cargoType: 'cold_chain', specialtyBonusPct: 12 },
+    { cargo: 'Textiles', title: 'Boutique Garment Cartons', cargoType: 'general' },
+    { cargo: 'Pharma', title: 'Clinic Express Medicines', cargoType: 'express' },
   ],
   lcv: [
-    { cargo: 'Textiles', title: 'Loom Cloth Bundles' },
-    { cargo: 'Auto Parts', title: 'Dealer Spare Parts' },
-    { cargo: 'E-Commerce', title: 'Regional Sortation Run' },
-    { cargo: 'Electronics', title: 'Home Appliance Units' },
-    { cargo: 'Spices', title: 'Wholesale Spice Sacks' },
-    { cargo: 'Packaging', title: 'Corrugated Carton Load' },
-    { cargo: 'Pharma', title: 'Regional Pharma Stock' },
+    { cargo: 'Textiles', title: 'Loom Cloth Bundles', cargoType: 'general' },
+    { cargo: 'Auto Parts', title: 'Dealer Spare Parts', cargoType: 'general' },
+    { cargo: 'E-Commerce', title: 'Express Parcel Sortation', cargoType: 'express' },
+    { cargo: 'Frozen Pharma', title: 'Cold-Chain Vaccine Crates', cargoType: 'cold_chain', requiredSpecialty: 'reefer', specialtyBonusPct: 22 },
+    { cargo: 'Dairy & Seafood', title: 'Chilled Reefer Consignment', cargoType: 'cold_chain', requiredSpecialty: 'reefer', specialtyBonusPct: 20 },
+    { cargo: 'Electronics', title: 'Home Appliance Units', cargoType: 'general' },
+    { cargo: 'Spices', title: 'Wholesale Spice Sacks', cargoType: 'general' },
+    { cargo: 'Packaging', title: 'Corrugated Carton Load', cargoType: 'general' },
   ],
   heavy: [
-    { cargo: 'Steel', title: 'Industrial Steel Coils' },
-    { cargo: 'Port Cargo', title: '40ft Export Container' },
-    { cargo: 'Auto Parts', title: 'OEM Factory Line-Haul' },
-    { cargo: 'Cement', title: 'Highway Infra Cement Bags' },
-    { cargo: 'Ceramic Tiles', title: 'Palletized Tile Consignment' },
-    { cargo: 'Chemicals', title: 'Industrial Drum Freight' },
-    { cargo: 'Grain', title: 'Wholesale Grain Bulk Load' },
+    { cargo: 'Steel Coils', title: 'Flatbed Steel Coil Haul', cargoType: 'flatbed', requiredSpecialty: 'flatbed', specialtyBonusPct: 18 },
+    { cargo: 'Automobiles', title: 'Flatbed Auto Chassis Load', cargoType: 'flatbed', requiredSpecialty: 'flatbed', specialtyBonusPct: 20 },
+    { cargo: 'Diesel & ATF', title: 'Bulk Fuel Tanker Run', cargoType: 'tanker', requiredSpecialty: 'tanker', specialtyBonusPct: 22 },
+    { cargo: 'Industrial Chemicals', title: 'Liquid Tanker Consignment', cargoType: 'tanker', requiredSpecialty: 'tanker', specialtyBonusPct: 20 },
+    { cargo: 'Cold Pharma', title: 'Interstate Cold-Chain Freight', cargoType: 'cold_chain', requiredSpecialty: 'reefer', specialtyBonusPct: 22 },
+    { cargo: 'Port Cargo', title: '40ft Export Container', cargoType: 'general' },
+    { cargo: 'Cement', title: 'Highway Infra Cement Bags', cargoType: 'general' },
+    { cargo: 'Grain', title: 'Wholesale Grain Bulk Load', cargoType: 'general' },
   ],
   bus: [
-    { cargo: 'Passengers', title: 'Intercity AC Express' },
-    { cargo: 'Passengers', title: 'Overnight Sleeper Service' },
-    { cargo: 'Passengers', title: 'Weekend Pilgrim Charter' },
-    { cargo: 'Passengers', title: 'Corporate Route Shuttle' },
+    { cargo: 'Passengers', title: 'Intercity AC Express', cargoType: 'passenger' },
+    { cargo: 'Passengers', title: 'Overnight Sleeper Service', cargoType: 'passenger' },
+    { cargo: 'Passengers', title: 'Weekend Pilgrim Charter', cargoType: 'passenger' },
+    { cargo: 'Passengers', title: 'Corporate Route Shuttle', cargoType: 'passenger' },
   ],
   rail: [
-    { cargo: 'CONCOR Containers', title: 'DFC Container Rake' },
-    { cargo: 'Rail Parcels', title: 'Overnight VP Parcel Express' },
-    { cargo: 'Steel & Coal', title: 'Broad-Gauge Bulk Rake' },
-    { cargo: 'Automobiles', title: 'NMG Car-Carrier Rake' },
+    { cargo: 'CONCOR Containers', title: 'DFC Container Rake', cargoType: 'rail' },
+    { cargo: 'Rail Parcels', title: 'Overnight VP Parcel Express', cargoType: 'rail' },
+    { cargo: 'Steel & Coal', title: 'Broad-Gauge Bulk Rake', cargoType: 'rail' },
+    { cargo: 'Automobiles', title: 'NMG Car-Carrier Rake', cargoType: 'rail' },
   ],
   sea: [
-    { cargo: 'Coastal Containers', title: 'Feeder TEU Liner Load' },
-    { cargo: 'Iron Ore & Coal', title: 'Bulk Marine Shipment' },
-    { cargo: 'Ro-Ro Trailers', title: 'Inter-Port Ro-Ro Ferry' },
-    { cargo: 'Export Containers', title: 'Deepsea Container String' },
+    { cargo: 'Coastal Containers', title: 'Feeder TEU Liner Load', cargoType: 'sea' },
+    { cargo: 'Iron Ore & Coal', title: 'Bulk Marine Shipment', cargoType: 'sea' },
+    { cargo: 'Ro-Ro Trailers', title: 'Inter-Port Ro-Ro Ferry', cargoType: 'sea' },
+    { cargo: 'Export Containers', title: 'Deepsea Container String', cargoType: 'sea' },
   ],
   air: [
-    { cargo: 'Urgent Pharma', title: 'Cold-Chain Airlift' },
-    { cargo: 'High-Value Tech', title: 'Semiconductor Air Cargo' },
-    { cargo: 'Express Courier', title: 'Overnight Air Mail' },
-    { cargo: 'Perishables', title: 'Fresh Export Airfreight' },
+    { cargo: 'Urgent Pharma', title: 'Cold-Chain Airlift', cargoType: 'air' },
+    { cargo: 'High-Value Tech', title: 'Semiconductor Air Cargo', cargoType: 'air' },
+    { cargo: 'Express Courier', title: 'Overnight Air Mail', cargoType: 'air' },
+    { cargo: 'Perishables', title: 'Fresh Export Airfreight', cargoType: 'air' },
   ],
 };
 
@@ -450,8 +462,16 @@ export function generateContract(params: {
   const highway = getCorridorHighway(finalOrig, finalDest, mode);
   const cargoChoice = pick(LOCAL_CARGO_BY_CATEGORY[category]);
   const kind: ContractKind = category === 'bus' ? 'passenger' : 'freight';
-  const isUrgent = !isGuaranteedLocal && Math.random() < 0.24;
-  const isExpressSla = !isGuaranteedLocal && (isUrgent || isInternational) && Math.random() < 0.45;
+  const isUrgent = !isGuaranteedLocal && (cargoChoice.cargoType === 'express' || Math.random() < 0.24);
+  const isExpressSla = !isGuaranteedLocal && (cargoChoice.cargoType === 'express' || isUrgent || isInternational) && Math.random() < 0.48;
+
+  // Dynamic weekend/festival passenger surge metadata
+  const dayIndex = Math.floor(simHours / 24);
+  const isWeekend = dayIndex % 7 === 5 || dayIndex % 7 === 6;
+  const seatOccupancyPct =
+    kind === 'passenger'
+      ? Math.min(100, Math.round((isWeekend ? 84 : 68) + Math.random() * 16))
+      : undefined;
 
   const econ = computeContractEconomics({
     originCityId: finalOrig,
@@ -467,6 +487,11 @@ export function generateContract(params: {
     isBackhaul,
     isInternational,
   });
+
+  // Apply specialty payout premium for cold-chain/tanker/flatbed and weekend passenger demand
+  const specialtyMult = cargoChoice.specialtyBonusPct ? 1 + cargoChoice.specialtyBonusPct / 100 : 1;
+  const weekendBusMult = kind === 'passenger' && isWeekend ? 1.16 : 1;
+  const adjustedPayoutInr = Math.round((econ.payoutInr * specialtyMult * weekendBusMult) / 50) * 50;
 
   const requiredCapacityKg =
     kind === 'passenger'
@@ -524,11 +549,11 @@ export function generateContract(params: {
     requiredCapacityPax,
     volumetricWeightKg,
     basePayoutInr: econ.basePayoutInr,
-    payoutInr: econ.payoutInr,
+    payoutInr: adjustedPayoutInr,
     customsFeeInr: econ.customsFeeInr,
     eWayBillFeeInr,
-    surgeMultiplier: econ.surgeMultiplier,
-    surgeLabel: econ.surgeLabel,
+    surgeMultiplier: econ.surgeMultiplier > 1 ? econ.surgeMultiplier : weekendBusMult > 1 ? 1.16 : 1,
+    surgeLabel: econ.surgeLabel ?? (weekendBusMult > 1 ? 'Weekend Travel Surge' : undefined),
     hubBonusApplied: econ.hubBonusApplied,
     createdAtHours: simHours,
     expiresAtHours: simHours + 48,
@@ -542,6 +567,10 @@ export function generateContract(params: {
     isGuaranteedLocal,
     isEsgEligible,
     esgBonusPct,
+    cargoType: cargoChoice.cargoType,
+    requiredSpecialty: cargoChoice.requiredSpecialty,
+    specialtyBonusPct: cargoChoice.specialtyBonusPct,
+    seatOccupancyPct,
   };
 }
 
@@ -679,10 +708,47 @@ export function generateInitialContracts(params: {
       })
     );
   }
-  for (let i = 0; i < 16; i++) {
+  const seedCategories: VehicleCategory[] = ['mini', 'lcv', 'heavy', 'bus', 'rail', 'sea', 'air'];
+  for (const cat of seedCategories) {
+    list.push(
+      generateContract({
+        ...params,
+        forcedCategory: cat,
+      })
+    );
+  }
+  for (let i = 0; i < 12; i++) {
     list.push(generateContract(params));
   }
   return list;
+}
+
+export function generateHubLocalContracts(params: {
+  simHours: number;
+  hubCityId: string;
+  hubs: Hub[];
+  vehicles: OwnedVehicle[];
+  worldEvents: DynamicWorldEvent[];
+  reputation: number;
+  international?: InternationalState;
+  count?: number;
+}): Contract[] {
+  const { hubCityId, count = 3 } = params;
+  const city = CITY_MAP[hubCityId];
+  if (!city || city.isIsland) return [];
+  const cats: VehicleCategory[] = ['mini', 'lcv', city.tier <= 2 ? 'heavy' : 'mini', 'bus'];
+  const out: Contract[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(
+      generateContract({
+        ...params,
+        forcedOriginCityId: hubCityId,
+        forcedCategory: cats[i % cats.length],
+        isGuaranteedLocal: i === 0,
+      })
+    );
+  }
+  return out;
 }
 
 export function estimateTripCosts(params: {

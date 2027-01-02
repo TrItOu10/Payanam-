@@ -135,6 +135,67 @@ const EV_ADDITIONS: VehicleCatalogItem[] = [
     isEv: true,
     batteryRangeKm: 300,
     chargeHoursBase: 3.5,
+    specialty: 'passenger',
+  },
+];
+
+const SPECIALIZED_TRUCK_ADDITIONS: VehicleCatalogItem[] = [
+  {
+    id: 'bharatbenz-reefer-1617',
+    name: 'BharatBenz 1617R Cold-Chain Reefer',
+    brand: 'BharatBenz',
+    category: 'lcv',
+    mode: 'road',
+    priceInr: 2450000,
+    capacityKg: 7000,
+    capacityPax: 0,
+    fuelType: 'diesel',
+    mileage: 6.8,
+    speedKmh: 72,
+    dailyMaintenanceInr: 680,
+    dailyDriverSalaryInr: 980,
+    shortDesc: 'Insulated refrigerated box truck for pharma, dairy, seafood & cold-chain runs (+22% bonus).',
+    unlockLevel: 2,
+    unlockNetWorthInr: 1500000,
+    specialty: 'reefer',
+  },
+  {
+    id: 'tata-lpt-tanker-2818',
+    name: 'Tata LPT 2818 Liquid Fuel Tanker',
+    brand: 'Tata Motors',
+    category: 'heavy',
+    mode: 'road',
+    priceInr: 4450000,
+    capacityKg: 20000,
+    capacityPax: 0,
+    fuelType: 'diesel',
+    mileage: 4.5,
+    speedKmh: 68,
+    dailyMaintenanceInr: 1080,
+    dailyDriverSalaryInr: 1380,
+    shortDesc: 'Certified cylindrical tanker for diesel, ATF, edible oil & chemical haulage (+20% bonus).',
+    unlockLevel: 3,
+    unlockNetWorthInr: 4500000,
+    specialty: 'tanker',
+  },
+  {
+    id: 'ashok-leyland-flatbed-3520',
+    name: 'Ashok Leyland 3520 Flatbed Carrier',
+    brand: 'Ashok Leyland',
+    category: 'heavy',
+    mode: 'road',
+    priceInr: 4100000,
+    capacityKg: 25000,
+    capacityPax: 0,
+    fuelType: 'diesel',
+    mileage: 4.6,
+    speedKmh: 70,
+    dailyMaintenanceInr: 960,
+    dailyDriverSalaryInr: 1320,
+    shortDesc: 'Open low-deck flatbed trailer for steel coils, autos, machinery & wind blades (+18% bonus).',
+    unlockLevel: 3,
+    unlockNetWorthInr: 4500000,
+    specialty: 'flatbed',
   },
 ];
 
@@ -259,8 +320,24 @@ const INTERNATIONAL_ADDITIONS: VehicleCatalogItem[] = [
 export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
   ...ENRICHED_BASE,
   ...EV_ADDITIONS,
+  ...SPECIALIZED_TRUCK_ADDITIONS,
   ...INTERNATIONAL_ADDITIONS,
-];
+].map((v) => ({
+  ...v,
+  specialty:
+    v.specialty ??
+    (v.category === 'bus'
+      ? 'passenger'
+      : v.mode === 'rail'
+      ? 'rail'
+      : v.mode === 'sea'
+      ? 'sea'
+      : v.mode === 'air'
+      ? 'air'
+      : v.isEv
+      ? 'ev_van'
+      : 'general'),
+}));
 
 export const VEHICLE_MAP: Record<string, VehicleCatalogItem> = Object.fromEntries(
   VEHICLE_CATALOG.map((v) => [v.id, v])

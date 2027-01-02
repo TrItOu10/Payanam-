@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { ArrowRight, Clock, Globe, Leaf, PackagePlus, X, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Clock, Globe, Leaf, Navigation, PackagePlus, X, Zap } from 'lucide-react';
 import { CITY_MAP } from '../data/cities';
 import { VEHICLE_MAP } from '../data/vehicles';
 import { estimateTripCosts, getTurnaroundMultiplier } from '../data/contracts';
 import { Contract, GameState } from '../types/game';
 import {
-  MAX_PICKUP_RADIUS_KM,
   canVehicleTakeContract,
+  estimateRelocationCost,
   getBaseTurnaroundHours,
+  getCityOutboundDemand,
   getDepotFuelDiscountPct,
   getDriverSkillFuelDiscount,
 } from '../engine/simulation';
@@ -19,6 +20,7 @@ interface Props {
   onClose: () => void;
   onConfirmDispatch: (contractId: string, vehicleUid: string, opts?: { takeAdvance?: boolean; stageAtHubId?: string }) => void;
   onQueueContract: (contractId: string, vehicleUid: string) => void;
+  onRelocateToOrigin: (vehicleUid: string, originCityId: string) => void;
   onGoToDealer: () => void;
 }
 
@@ -28,6 +30,7 @@ export function DispatchModal({
   onClose,
   onConfirmDispatch,
   onQueueContract,
+  onRelocateToOrigin,
   onGoToDealer,
 }: Props) {
   const [takeAdvance, setTakeAdvance] = useState(false);
@@ -37,6 +40,7 @@ export function DispatchModal({
   const dest = CITY_MAP[contract.destinationCityId];
   const origHub = state.hubs.find((h) => h.cityId === contract.originCityId);
   const destHub = state.hubs.find((h) => h.cityId === contract.destinationCityId);
+  const destDemand = getCityOutboundDemand(state, contract.destinationCityId);
   const canCrossDockStage = Boolean(destHub && destHub.level >= 2 && contract.kind === 'freight');
   const depotPct = origHub ? getDepotFuelDiscountPct(origHub.level) : 0;
   const eWayBillFeeInr = contract.eWayBillFeeInr ?? 0;
@@ -92,11 +96,22 @@ export function DispatchModal({
           : 0;
       const netInr = contract.payoutInr + esgPreviewBonus - totalUpfrontInr;
 
+      const canRelocateHere =
+        !check.ok &&
+        v.status === 'idle' &&
+        v.currentCityId !== contract.originCityId &&
+        Boolean(check.reason?.toLowerCase().includes('relocate'));
+      const relocateEst = canRelocateHere
+        ? estimateRelocationCost(state, v, contract.originCityId)
+        : null;
+
       return {
         vehicle: v,
         check,
         canQueue,
         queueCheck,
+        canRelocateHere: Boolean(canRelocateHere && relocateEst && !relocateEst.error),
+        relocateEst,
         pickupKm,
         pickupEst,
         cargoEst,
@@ -110,6 +125,7 @@ export function DispatchModal({
     .sort((a, b) => {
       if (a.check.ok !== b.check.ok) return a.check.ok ? -1 : 1;
       if (a.canQueue !== b.canQueue) return a.canQueue ? -1 : 1;
+      if (a.canRelocateHere !== b.canRelocateHere) return a.canRelocateHere ? -1 : 1;
       return a.pickupKm - b.pickupKm;
     });
 
@@ -148,6 +164,16 @@ export function DispatchModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Empty-Return Warning */}
+          {destDemand.level === 'low' && (
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <strong className="text-amber-300">Empty-Return Risk:</strong> Low outbound demand at {dest?.name} ({destDemand.activeLoads} loads). Plan a backhaul or return reserve.
+              </span>
+            </div>
+          )}
+
           {/* Requirements & SLA metadata */}
           <div className="text-xs text-slate-400 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -159,6 +185,17 @@ export function DispatchModal({
                     : `${contract.mode.toUpperCase()} · ${(contract.requiredCapacityKg / 1000).toFixed(contract.requiredCapacityKg >= 10000 ? 0 : contract.requiredCapacityKg < 1000 ? 2 : 1)}t+ cargo`}
                 </span>
               </span>
+              {contract.cargoType && contract.cargoType !== 'general' && (
+                <span className="text-cyan-400 font-medium">
+                  · {contract.cargoType === 'cold_chain' ? 'Cold Chain' : contract.cargoType === 'tanker' ? 'Tanker' : contract.cargoType === 'flatbed' ? 'Flatbed' : contract.cargoType === 'express' ? 'Express Parcel' : contract.cargoType === 'passenger' ? 'Passenger' : contract.cargoType.toUpperCase()}
+                  {contract.specialtyBonusPct ? ` (+${contract.specialtyBonusPct}%)` : ''}
+                </span>
+              )}
+              {contract.kind === 'passenger' && contract.seatOccupancyPct != null && (
+                <span className="text-emerald-400 font-mono-num">
+                  · {contract.seatOccupancyPct}% seats booked
+                </span>
+              )}
               {contract.volumetricWeightKg && contract.mode === 'air' && (
                 <span className="text-sky-400 font-mono-num">
                   · Vol. {(contract.volumetricWeightKg / 1000).toFixed(1)}t
@@ -176,9 +213,7 @@ export function DispatchModal({
               </div>
             )}
             <div className="text-[11px] text-slate-500">
-              {contract.mode === 'road'
-                ? `Pickup allowed from ${orig?.name} or idle road vehicles within ${MAX_PICKUP_RADIUS_KM} km.`
-                : `Strict docking: ${contract.mode.toUpperCase()} asset must be idle directly at ${orig?.name}.`}
+              Strict origin dispatch: asset must be idle at {orig?.name}. Use &ldquo;Relocate&rdquo; below to deadhead an idle vehicle there first.
             </div>
             {contract.isEsgEligible && (
               <div className="text-emerald-400 flex items-center gap-1">
@@ -262,6 +297,8 @@ export function DispatchModal({
                     vehicle,
                     check,
                     canQueue,
+                    canRelocateHere,
+                    relocateEst,
                     pickupKm,
                     pickupEst,
                     cargoEst,
@@ -279,7 +316,7 @@ export function DispatchModal({
                           <div className="text-sm font-medium text-white truncate">{spec?.name}</div>
                           <div className="text-xs text-slate-400 font-mono-num mt-0.5">
                             At {CITY_MAP[vehicle.currentCityId]?.name}
-                            {pickupKm > 0 ? ` · +${pickupKm} km pickup` : check.ok ? ' · At origin' : ''}
+                            {check.ok ? ' · At origin' : ''}
                             {' · '}
                             {Math.round(vehicle.condition)}% cond.
                           </div>
@@ -310,6 +347,10 @@ export function DispatchModal({
                               <Clock className="w-3 h-3 shrink-0" />
                               <span>Arriving at {orig?.name} — ready to queue as next leg ({formatDurationHours(cargoEst.etaHours)})</span>
                             </div>
+                          ) : canRelocateHere && relocateEst ? (
+                            <div className="text-xs text-sky-300 mt-0.5 font-mono-num">
+                              Deadhead {relocateEst.distanceKm} km · Est. {formatMoney(relocateEst.totalCostInr, state.currency, { compact: true })} · {formatDurationHours(relocateEst.etaHours)}
+                            </div>
                           ) : (
                             <div className="text-xs text-rose-400 mt-0.5">{check.reason}</div>
                           )}
@@ -318,9 +359,21 @@ export function DispatchModal({
                           <button
                             type="button"
                             onClick={() => onQueueContract(contract.id, vehicle.uid)}
-                            className="min-h-[40px] px-3.5 rounded-xl bg-sky-500/20 border border-sky-500/50 hover:bg-sky-500/30 text-sky-300 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[40px] px-3.5 rounded-xl bg-sky-500/20 border border-sky-500/50 hover:bg-sky-500/30 text-sky-300 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             Queue Next
+                          </button>
+                        ) : canRelocateHere ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRelocateToOrigin(vehicle.uid, contract.originCityId);
+                              onClose();
+                            }}
+                            className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl bg-sky-500/15 border border-sky-500/50 hover:bg-sky-500/25 text-sky-300 font-semibold text-xs flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Navigation className="w-3 h-3" />
+                            Relocate
                           </button>
                         ) : (
                           <button
@@ -332,7 +385,7 @@ export function DispatchModal({
                               })
                             }
                             disabled={!check.ok}
-                            className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                            className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                           >
                             {canCrossDockStage && stageAtHub ? 'Stage' : 'Send'}
                           </button>

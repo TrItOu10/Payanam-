@@ -6,6 +6,7 @@ import {
   buyVehicle,
   clearQueuedContract,
   createNewGameState,
+  deleteBusSchedule,
   dismissBackhaulPrompt,
   dismissMonthlyRecap,
   dispatchConsolidatedLoad,
@@ -26,8 +27,10 @@ import {
   swapReliefDriver,
   takeEmergencyFuelCredit,
   takeLoan,
+  togglePinnedContract,
   unlockInternationalMode,
   upgradeHub,
+  upsertBusSchedule,
 } from './engine/simulation';
 import {
   assignVehicleToProject,
@@ -354,6 +357,15 @@ export default function App() {
               onReturnEmpty={(uid, homeHubId) =>
                 handleActionResult(startReturnEmpty(state, uid, homeHubId))
               }
+              onRelocateVehicle={(uid, destCityId, reassignHomeHub) =>
+                handleActionResult(relocateVehicle(state, uid, destCityId, reassignHomeHub))
+              }
+              onSaveBusSchedule={(params) =>
+                handleActionResult(upsertBusSchedule(state, params))
+              }
+              onDeleteBusSchedule={(uid) =>
+                setState((prev) => (prev ? forceSave(deleteBusSchedule(prev, uid)) : prev))
+              }
               onSetReturnPolicy={(uid: string, policy: ReturnPolicy) =>
                 setState((prev) => (prev ? forceSave(setVehicleReturnPolicy(prev, uid, policy)) : prev))
               }
@@ -387,6 +399,9 @@ export default function App() {
                 setActiveTab('map');
               }}
               onOpenNegotiate={(contractId) => setNegotiateContractId(contractId)}
+              onTogglePinContract={(contractId) =>
+                setState((prev) => (prev ? forceSave(togglePinnedContract(prev, contractId)) : prev))
+              }
               onDispatchProjectVehicle={(projectId, vehicleUid) => {
                 const res = assignVehicleToProject(state, projectId, vehicleUid);
                 handleActionResult(res);
@@ -515,6 +530,14 @@ export default function App() {
             if (!res.error) {
               triggerHaptic('light');
               setDispatchContractId(null);
+            }
+          }}
+          onRelocateToOrigin={(vehicleUid, originCityId) => {
+            const res = relocateVehicle(state, vehicleUid, originCityId, false);
+            handleActionResult(res);
+            if (!res.error) {
+              playDispatchSound();
+              triggerHaptic('light');
             }
           }}
           onGoToDealer={() => {

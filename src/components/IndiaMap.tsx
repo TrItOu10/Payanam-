@@ -4,7 +4,7 @@ import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import type { FeatureCollection, LineString } from 'geojson';
 import worldAtlas from 'world-atlas/countries-110m.json';
-import { Globe, LocateFixed, Lock, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { Flame, Globe, LocateFixed, Lock, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
 import {
   ANDAMAN_COORDS,
   BACKDROP_HIGHWAYS,
@@ -22,6 +22,7 @@ import {
 import { VEHICLE_MAP } from '../data/vehicles';
 import { ActiveTrip, City, Contract, GameState, MapMode } from '../types/game';
 import { computeRoutePreview } from '../engine/lateGame';
+import { getCityOutboundDemand } from '../engine/simulation';
 import { CitySheet } from './CitySheet';
 import { RoutePreviewOverlay } from './RoutePreviewOverlay';
 
@@ -367,6 +368,7 @@ export function IndiaMap({
   const pan = view.pan;
   const [hoveredCityId, setHoveredCityId] = useState<string | null>(null);
   const [showAllLabels, setShowAllLabels] = useState(false);
+  const [showHeatmap, setShowHeatmap] = useState(false);
   const [layer, setLayer] = useState<LayerMode>('all');
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -897,13 +899,25 @@ export function IndiaMap({
           <button
             type="button"
             onClick={() => setShowAllLabels((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
               showAllLabels
                 ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
                 : 'bg-[#111827]/90 border-slate-700/80 text-slate-300 hover:text-white'
             }`}
           >
             {showAllLabels ? 'Smart Labels' : 'All Labels'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowHeatmap((v) => !v)}
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showHeatmap
+                ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
+                : 'bg-[#111827]/90 border-slate-700/80 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            Demand Heatmap
           </button>
           <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#0D1420]/90 backdrop-blur-sm border border-slate-800 text-[11px] text-slate-300 pointer-events-none">
             <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-400" />Road</span>
@@ -1320,6 +1334,27 @@ export function IndiaMap({
                 </g>
               );
             })()}
+
+            {/* Demand Heatmap Overlay */}
+            {showHeatmap && (
+              <g pointerEvents="none">
+                {visibleCities.map((city) => {
+                  const pt = cityPoints[city.id];
+                  if (!pt) return null;
+                  const demand = getCityOutboundDemand(state, city.id);
+                  if (demand.level === 'low') return null;
+                  const isHigh = demand.level === 'high';
+                  const color = demand.hasSurge ? '#10B981' : isHigh ? '#F59E0B' : '#34D399';
+                  const radius = (isHigh ? (demand.hasSurge ? 36 : 28) : 18) * invScale;
+                  return (
+                    <g key={`hm-${city.id}`}>
+                      <circle cx={pt.x} cy={pt.y} r={radius} fill={color} fillOpacity={isHigh ? 0.14 : 0.08} />
+                      <circle cx={pt.x} cy={pt.y} r={radius * 0.55} fill={color} fillOpacity={isHigh ? 0.18 : 0.1} />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
             {/* Cities / Trade Hubs */}
             <g>

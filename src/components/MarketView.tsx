@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Briefcase, Globe, Handshake, Lock, MapPin, RefreshCw, Search, Zap } from 'lucide-react';
+import { ArrowRight, Briefcase, Globe, Handshake, Lock, MapPin, RefreshCw, Search, Star, Zap } from 'lucide-react';
 import { ALL_REGION_ORDER, CITY_MAP } from '../data/cities';
 import { CATEGORY_META_MAP, VEHICLE_MAP, isCategoryUnlocked } from '../data/vehicles';
 import { Contract, GameState, RegionName, TransportMode } from '../types/game';
@@ -16,10 +16,23 @@ interface Props {
   onPreviewOnMap: (cityId: string) => void;
   onPreviewRoute: (contract: Contract) => void;
   onOpenNegotiate: (contractId: string) => void;
+  onTogglePinContract: (contractId: string) => void;
   onDispatchProjectVehicle: (projectId: string, vehicleUid: string) => void;
 }
 
-type FilterMode = 'all' | 'ready' | 'international' | 'express' | 'freight' | 'passenger' | 'hub' | 'surge' | 'backhaul';
+type FilterMode =
+  | 'all'
+  | 'ready'
+  | 'freight'
+  | 'passenger'
+  | 'cold_chain'
+  | 'tanker'
+  | 'flatbed'
+  | 'express'
+  | 'international'
+  | 'hub'
+  | 'surge'
+  | 'backhaul';
 type SortMode = 'payout' | 'rate' | 'distance' | 'urgent';
 
 export function MarketView({
@@ -30,6 +43,7 @@ export function MarketView({
   onPreviewOnMap,
   onPreviewRoute,
   onOpenNegotiate,
+  onTogglePinContract,
   onDispatchProjectVehicle,
 }: Props) {
   const [boardTab, setBoardTab] = useState<'contracts' | 'projects'>('contracts');
@@ -61,6 +75,8 @@ export function MarketView({
       return destId === c.originCityId && canVehicleTakeContract(v, c, state.hubs, true).ok;
     });
 
+  const pinnedSet = useMemo(() => new Set(state.pinnedContractIds ?? []), [state.pinnedContractIds]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return state.contracts
@@ -68,9 +84,12 @@ export function MarketView({
         if (modeFilter !== 'all' && c.mode !== modeFilter) return false;
         if (filter === 'ready' && !isEligible(c) && !canQueueFor(c)) return false;
         if (filter === 'international' && !c.isInternational) return false;
-        if (filter === 'express' && !c.isExpressSla) return false;
+        if (filter === 'express' && !c.isExpressSla && c.cargoType !== 'express') return false;
         if (filter === 'freight' && c.kind !== 'freight') return false;
         if (filter === 'passenger' && c.kind !== 'passenger') return false;
+        if (filter === 'cold_chain' && c.cargoType !== 'cold_chain' && c.requiredSpecialty !== 'reefer') return false;
+        if (filter === 'tanker' && c.cargoType !== 'tanker' && c.requiredSpecialty !== 'tanker') return false;
+        if (filter === 'flatbed' && c.cargoType !== 'flatbed' && c.requiredSpecialty !== 'flatbed') return false;
         if (filter === 'hub' && !c.hubBonusApplied) return false;
         if (filter === 'surge' && c.surgeMultiplier <= 1) return false;
         if (filter === 'backhaul' && !c.isBackhaul) return false;
@@ -78,12 +97,15 @@ export function MarketView({
         const d = CITY_MAP[c.destinationCityId];
         if (regionFilter !== 'All' && o?.region !== regionFilter && d?.region !== regionFilter) return false;
         if (q) {
-          const hay = `${o?.name} ${d?.name} ${o?.state} ${d?.state} ${o?.country} ${d?.country} ${c.cargo} ${c.title} ${c.highway} ${c.mode}`.toLowerCase();
+          const hay = `${o?.name} ${d?.name} ${o?.state} ${d?.state} ${o?.country} ${d?.country} ${c.cargo} ${c.title} ${c.highway} ${c.mode} ${c.cargoType ?? ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
       .sort((a, b) => {
+        const ap = pinnedSet.has(a.id) ? 1 : 0;
+        const bp = pinnedSet.has(b.id) ? 1 : 0;
+        if (ap !== bp) return bp - ap;
         const ae = isEligible(a) ? 1 : 0;
         const be = isEligible(b) ? 1 : 0;
         if (filter === 'all' && ae !== be) return be - ae;
@@ -92,15 +114,18 @@ export function MarketView({
         if (sortMode === 'urgent') return (b.isExpressSla || b.isUrgent ? 1 : 0) - (a.isExpressSla || a.isUrgent ? 1 : 0) || b.payoutInr - a.payoutInr;
         return b.surgeMultiplier - a.surgeMultiplier || b.payoutInr - a.payoutInr;
       });
-  }, [state.contracts, state.vehicles, state.hubs, state.activeTrips, modeFilter, filter, regionFilter, sortMode, search]);
+  }, [state.contracts, state.vehicles, state.hubs, state.activeTrips, modeFilter, filter, regionFilter, sortMode, search, pinnedSet]);
 
   const filters: { id: FilterMode; label: string }[] = [
     { id: 'all', label: `All (${state.contracts.length})` },
-    { id: 'ready', label: 'Vehicles Ready Here' },
-    { id: 'express', label: 'Express SLA' },
-    { id: 'international', label: 'International' },
+    { id: 'ready', label: 'Ready Here' },
     { id: 'freight', label: 'Freight' },
-    { id: 'passenger', label: 'Buses' },
+    { id: 'passenger', label: 'Passenger' },
+    { id: 'cold_chain', label: 'Cold Chain' },
+    { id: 'tanker', label: 'Tanker' },
+    { id: 'flatbed', label: 'Flatbed' },
+    { id: 'express', label: 'Express' },
+    { id: 'international', label: 'International' },
     { id: 'backhaul', label: 'Backhauls' },
     { id: 'hub', label: 'Hub Bonus' },
     { id: 'surge', label: 'Surge' },
@@ -251,7 +276,7 @@ export function MarketView({
               key={f.id}
               type="button"
               onClick={() => setFilter(f.id)}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              className={`min-h-[38px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 filter === f.id
                   ? 'bg-amber-500 text-slate-950 font-semibold'
                   : 'bg-[#111827] border border-slate-800 text-slate-400 hover:text-white'
@@ -260,6 +285,14 @@ export function MarketView({
               {f.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setBoardTab('projects')}
+            className="min-h-[38px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer bg-[#111827] border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 flex items-center gap-1.5"
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            Mega Projects
+          </button>
         </div>
       </div>
 
@@ -268,7 +301,7 @@ export function MarketView({
         <div className="p-10 rounded-2xl bg-[#111827] border border-slate-800/90 text-center space-y-2">
           <div className="text-sm font-medium text-slate-200">No contracts match this filter</div>
           <p className="text-xs text-slate-500">
-            Vehicles only take loads from their parked city (or within 160 km by road). Try switching to “All”.
+            Vehicles strictly dispatch from their current parked city. Try switching to “All” or relocating an idle vehicle.
           </p>
           <button
             type="button"
@@ -310,13 +343,40 @@ export function MarketView({
                 ? 'text-violet-400'
                 : 'text-slate-400';
 
+            const isPinned = pinnedSet.has(c.id);
+            const specialtyBadge =
+              c.cargoType === 'cold_chain'
+                ? 'Cold Chain'
+                : c.cargoType === 'tanker'
+                ? 'Tanker'
+                : c.cargoType === 'flatbed'
+                ? 'Flatbed'
+                : c.cargoType === 'express'
+                ? 'Express Parcel'
+                : null;
+
             return (
               <div
                 key={c.id}
-                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-800/25 transition-colors"
+                className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-800/25 transition-colors ${
+                  isPinned ? 'bg-amber-500/[0.04]' : ''
+                }`}
               >
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm sm:text-base font-medium text-white">
+                    <button
+                      type="button"
+                      onClick={() => onTogglePinContract(c.id)}
+                      aria-label={isPinned ? 'Unpin contract' : 'Pin contract'}
+                      title={isPinned ? 'Unpin favorite' : 'Pin to top'}
+                      className={`-ml-1.5 w-9 h-9 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                        isPinned
+                          ? 'text-amber-400 hover:text-amber-300'
+                          : 'text-slate-600 hover:text-amber-300'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${isPinned ? 'fill-amber-400' : ''}`} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onPreviewOnMap(c.originCityId)}
@@ -335,6 +395,17 @@ export function MarketView({
                     {c.isInternational && (
                       <span className="text-xs text-sky-400 flex items-center gap-0.5">
                         <Globe className="w-3 h-3" /> INTL
+                      </span>
+                    )}
+                    {specialtyBadge && (
+                      <span className="text-xs text-cyan-400 font-medium">
+                        · {specialtyBadge}
+                        {c.specialtyBonusPct ? ` (+${c.specialtyBonusPct}%)` : ''}
+                      </span>
+                    )}
+                    {c.kind === 'passenger' && c.seatOccupancyPct != null && (
+                      <span className="text-xs font-mono-num text-emerald-400">
+                        · {c.seatOccupancyPct}% seats
                       </span>
                     )}
                     {c.isExpressSla && (
@@ -378,7 +449,7 @@ export function MarketView({
                     onClick={() => onPreviewRoute(c)}
                     title="Preview route on map"
                     aria-label="Preview route on map"
-                    className="h-10 px-2.5 rounded-xl border border-slate-700 hover:border-amber-500/60 text-slate-300 hover:text-amber-300 flex items-center gap-1.5 text-xs font-medium shrink-0 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[40px] px-2.5 rounded-xl border border-slate-700 hover:border-amber-500/60 text-slate-300 hover:text-amber-300 flex items-center gap-1.5 text-xs font-medium shrink-0 cursor-pointer"
                   >
                     <MapPin className="w-3.5 h-3.5" />
                     <span className="hidden md:inline">Preview</span>

@@ -23,7 +23,7 @@ import {
   calculateNetWorthInr,
   getDepotFuelDiscountPct,
   getHubLevelLabel,
-  getHubParkingSlots,
+  getHubSlotUsage,
   getHubUpgradeCostInr,
   getHubWarehouseCapacityKg,
 } from '../engine/simulation';
@@ -191,7 +191,7 @@ export function HubsFinanceView({
     reader.onload = () => {
       const parsed = parseImportedSave(String(reader.result ?? ''));
       if (parsed) {
-        setImportMsg('Save imported successfully (migrated to v3 schema if needed).');
+        setImportMsg('Save imported successfully (migrated to v4 schema if needed).');
         onImportSave(parsed);
       } else {
         setImportMsg('Invalid JSON save file.');
@@ -239,9 +239,14 @@ export function HubsFinanceView({
                           {city.isInternational ? city.country : city.state} · {getHubLevelLabel(hub.level)}
                         </div>
                       </div>
-                      <span className="text-xs font-mono-num text-emerald-400 shrink-0">
-                        +{getHubParkingSlots(hub.level, hub.isHQ)} slots
-                      </span>
+                      {(() => {
+                        const su = getHubSlotUsage(state, hub.cityId);
+                        return (
+                          <span className={`text-xs font-mono-num shrink-0 ${su.free === 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                            {su.used} / {su.capacity} Slots Used
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs text-slate-500 space-y-0.5">
                       {(city.railHub || city.isPort || city.hasAirport) && (
@@ -914,9 +919,9 @@ export function HubsFinanceView({
 
           <section className="p-5 rounded-2xl bg-[#111827] border border-slate-800/90 space-y-4">
             <div>
-              <h2 className="font-display text-base font-semibold text-white">Local Save (Schema v3) &amp; Reports</h2>
+              <h2 className="font-display text-base font-semibold text-white">Local Save (Schema v4) &amp; Reports</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Progress auto-saves in your browser with automatic migration from legacy v1/v2 saves.
+                Progress auto-saves in your browser with automatic migration from legacy v1–v3 saves.
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5">

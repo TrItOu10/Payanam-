@@ -6,7 +6,7 @@ import {
   INTL_HUB_MIN_DELIVERIES,
   getDepotFuelDiscountPct,
   getHubLevelLabel,
-  getHubParkingSlots,
+  getHubSlotUsage,
   getHubUpgradeCostInr,
   getHubWarehouseCapacityKg,
 } from '../engine/simulation';
@@ -116,8 +116,8 @@ export function CitySheet({
                   <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{getHubLevelLabel(hub.level)}</span>
                 </div>
-                <span className="text-xs font-mono-num text-slate-400 shrink-0">
-                  +{getHubParkingSlots(hub.level, hub.isHQ)} slots
+                <span className={`text-xs font-mono-num shrink-0 ${getHubSlotUsage(state, city.id).free === 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {getHubSlotUsage(state, city.id).used} / {getHubSlotUsage(state, city.id).capacity} Slots Used
                 </span>
               </div>
               <div className="text-xs text-slate-400 space-y-1">

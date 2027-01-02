@@ -13,6 +13,7 @@ import {
   estimateTripCosts,
   generateBackhaulContractsForVehicle,
   generateContract,
+  generateHubLocalContracts,
   generateInitialContracts,
   getTurnaroundMultiplier,
 } from '../data/contracts';
@@ -21,6 +22,7 @@ import { VEHICLE_MAP, isCategoryUnlocked } from '../data/vehicles';
 import {
   ActiveLoan,
   ActiveTrip,
+  BusSchedule,
   Contract,
   CurrencyCode,
   DriverSkillLevel,
@@ -139,8 +141,88 @@ export function getHubParkingSlots(level: HubLevel, isHQ: boolean): number {
   return base + (level - 1) * 3;
 }
 
+export function getHubSlotUsage(state: GameState, hubCityId: string): {
+  used: number;
+  capacity: number;
+  free: number;
+} {
+  const hub = state.hubs.find((h) => h.cityId === hubCityId);
+  if (!hub) return { used: 0, capacity: 0, free: 0 };
+  const capacity = getHubParkingSlots(hub.level, hub.isHQ);
+  const used = state.vehicles.filter((v) => (v.hubId || v.homeHubId) === hubCityId).length;
+  return { used, capacity, free: Math.max(0, capacity - used) };
+}
+
 export function getTotalFleetCapacity(state: GameState): number {
   return state.hubs.reduce((sum, h) => sum + getHubParkingSlots(h.level, h.isHQ), 0);
+}
+
+export function getCityOutboundDemand(state: GameState, cityId: string): {
+  level: 'high' | 'moderate' | 'low';
+  score: number;
+  activeLoads: number;
+  hasSurge: boolean;
+} {
+  const city = CITY_MAP[cityId];
+  const activeLoads = state.contracts.filter((c) => c.originCityId === cityId).length;
+  const hasSurge = state.worldEvents.some(
+    (ev) =>
+      ev.type === 'festival' &&
+      (!ev.region || ev.region === city?.region) &&
+      (!ev.cityIds || ev.cityIds.includes(cityId))
+  );
+  const baseScore = city?.demandScore ?? 40;
+  const adjustedScore = Math.min(100, Math.round(baseScore + (hasSurge ? 22 : 0) + activeLoads * 5));
+  const level: 'high' | 'moderate' | 'low' =
+    adjustedScore >= 76 || activeLoads >= 3 || hasSurge
+      ? 'high'
+      : adjustedScore >= 52 || activeLoads >= 1
+      ? 'moderate'
+      : 'low';
+  return { level, score: adjustedScore, activeLoads, hasSurge };
+}
+
+export function estimateRelocationCost(
+  state: GameState,
+  vehicle: OwnedVehicle,
+  destCityId: string
+): {
+  distanceKm: number;
+  terrainFactor: number;
+  fuelCostInr: number;
+  tollCostInr: number;
+  driverWageInr: number;
+  totalCostInr: number;
+  etaHours: number;
+  error?: string;
+} {
+  const spec = VEHICLE_MAP[vehicle.catalogId];
+  if (!spec) {
+    return { distanceKm: 0, terrainFactor: 1, fuelCostInr: 0, tollCostInr: 0, driverWageInr: 0, totalCostInr: 0, etaHours: 0, error: 'Unknown vehicle.' };
+  }
+  const modeErr = getModeAvailabilityError(vehicle.currentCityId, destCityId, spec.mode);
+  if (modeErr) {
+    return { distanceKm: 0, terrainFactor: 1, fuelCostInr: 0, tollCostInr: 0, driverWageInr: 0, totalCostInr: 0, etaHours: 0, error: modeErr };
+  }
+  const { distanceKm, terrainFactor } = calculateTerrainDistanceKm(vehicle.currentCityId, destCityId, spec.mode);
+  const est = estimateTripCosts({
+    vehicle,
+    distanceKm,
+    fuelPricesInr: state.fuelPricesInr,
+    originCityId: vehicle.currentCityId,
+    destCityId,
+    worldEvents: state.worldEvents,
+  });
+  const driverWageInr = Math.max(250, Math.round((est.etaHours / 24) * vehicle.driver.dailySalaryInr * 1.15));
+  return {
+    distanceKm,
+    terrainFactor,
+    fuelCostInr: est.fuelCostInr,
+    tollCostInr: est.tollCostInr,
+    driverWageInr,
+    totalCostInr: est.fuelCostInr + est.tollCostInr + driverWageInr,
+    etaHours: est.etaHours,
+  };
 }
 
 export function getHubUpgradeCostInr(cityId: string, targetLevel: HubLevel): number {
@@ -469,6 +551,7 @@ export function createNewGameState(params: {
         registrationNo: generateRegistration(params.hqCityId, spec.mode),
         currentCityId: params.hqCityId,
         homeHubId: params.hqCityId,
+        hubId: params.hqCityId,
         condition: 100,
         odometerKm: 0,
         status: 'idle',
@@ -609,6 +692,8 @@ export function createNewGameState(params: {
     fxSpotMultiplier: 1.0,
     lastInboxCheckHours: 8,
     lastProjectCheckHours: 8,
+    pinnedContractIds: [],
+    busSchedules: [],
   };
 
   baseState.contracts = generateInitialContracts({
@@ -648,16 +733,21 @@ export function buyVehicle(
     };
   }
 
-  const capacity = getTotalFleetCapacity(state);
-  if (state.vehicles.length >= capacity) {
-    return { state, error: 'Yard full. Upgrade a hub or open a new city hub for more parking slots.' };
+  const hubCityId = state.hubs.some((h) => h.cityId === deployCityId) ? deployCityId : state.hqCityId;
+  const deployCity = CITY_MAP[hubCityId];
+  const slotUsage = getHubSlotUsage(state, hubCityId);
+  if (slotUsage.free <= 0) {
+    const anyFreeHub = state.hubs.find((h) => getHubSlotUsage(state, h.cityId).free > 0);
+    return {
+      state,
+      error: anyFreeHub
+        ? `${deployCity?.name} Hub is full (${slotUsage.used}/${slotUsage.capacity} slots). Choose another hub or upgrade ${deployCity?.name}.`
+        : 'All owned hubs are full. Upgrade a hub or open a new city hub for more parking slots.',
+    };
   }
   if (state.cashInr < spec.priceInr) {
     return { state, error: `Insufficient funds. Need ${formatMoney(spec.priceInr, state.currency)}.` };
   }
-
-  const hubCityId = state.hubs.some((h) => h.cityId === deployCityId) ? deployCityId : state.hqCityId;
-  const deployCity = CITY_MAP[hubCityId];
 
   if (spec.mode === 'rail' && !deployCity?.railHub) {
     return { state, error: `${deployCity?.name} lacks a Rail Freight hub.` };
@@ -679,6 +769,7 @@ export function buyVehicle(
     registrationNo: generateRegistration(hubCityId, spec.mode),
     currentCityId: hubCityId,
     homeHubId: hubCityId,
+    hubId: hubCityId,
     condition: 100,
     odometerKm: 0,
     status: 'idle',
@@ -1002,21 +1093,20 @@ export function buyHub(state: GameState, cityId: string): { state: GameState; er
   };
 
   if (!city.isIsland) {
-    const newContracts = [
-      generateContract({
-        simHours: next.simHours,
-        hubs: next.hubs,
-        vehicles: next.vehicles,
-        worldEvents: next.worldEvents,
-        reputation: next.reputation,
-        international: next.international,
-        forcedOriginCityId: cityId,
-      }),
-    ];
-    next.contracts = [...newContracts, ...next.contracts].slice(0, 32);
+    const newContracts = generateHubLocalContracts({
+      simHours: next.simHours,
+      hubCityId: cityId,
+      hubs: next.hubs,
+      vehicles: next.vehicles,
+      worldEvents: next.worldEvents,
+      reputation: next.reputation,
+      international: next.international,
+      count: 3,
+    });
+    next.contracts = [...newContracts, ...next.contracts].slice(0, 38);
   }
   next = addLedger(next, 'hub_upgrade', `Opened L1 Warehouse in ${city.name}`, -city.hubCostInr);
-  next.toasts = pushToast(next, 'success', 'New Hub Opened', `${city.name} hub added (+3 parking slots, -15% turnaround).`);
+  next.toasts = pushToast(next, 'success', 'New Hub Opened', `${city.name} hub added (+3 parking slots & 3 local hub contracts).`);
   return { state: next };
 }
 
@@ -1176,9 +1266,20 @@ export function canVehicleTakeContract(
       return { ok: false, reason: `Needs ${contract.requiredCapacityPax} seats`, pickupDistanceKm: 0 };
     }
   } else {
-    if (spec.category === 'bus') return { ok: false, reason: 'Freight only', pickupDistanceKm: 0 };
+    if (spec.category === 'bus') return { ok: false, reason: 'Passenger bus only', pickupDistanceKm: 0 };
     if (spec.capacityKg < contract.requiredCapacityKg) {
       return { ok: false, reason: `Needs ${(contract.requiredCapacityKg / 1000).toFixed(1)}t`, pickupDistanceKm: 0 };
+    }
+    if (contract.requiredSpecialty && spec.specialty !== contract.requiredSpecialty) {
+      const label =
+        contract.requiredSpecialty === 'reefer'
+          ? 'Reefer / Cold-Chain truck'
+          : contract.requiredSpecialty === 'tanker'
+          ? 'Tanker truck'
+          : contract.requiredSpecialty === 'flatbed'
+          ? 'Flatbed carrier'
+          : contract.requiredSpecialty;
+      return { ok: false, reason: `Requires ${label}`, pickupDistanceKm: 0 };
     }
     if (spec.mode === 'air' && contract.volumetricWeightKg && spec.capacityKg < contract.volumetricWeightKg) {
       return { ok: false, reason: `Volumetric limit (${(contract.volumetricWeightKg / 1000).toFixed(1)}t)`, pickupDistanceKm: 0 };
@@ -1198,32 +1299,18 @@ export function canVehicleTakeContract(
     return { ok: true, pickupDistanceKm: 0 };
   }
 
+  // STRICT ORIGIN-MATCHING: Vehicle must be idle directly at contract origin city
   if (vehicle.currentCityId === contract.originCityId) {
     return { ok: true, pickupDistanceKm: 0 };
   }
 
-  if (spec.mode !== 'road') {
-    return {
-      ok: false,
-      reason: `Docked at ${CITY_MAP[vehicle.currentCityId]?.name} — relocate to ${CITY_MAP[contract.originCityId]?.name}`,
-      pickupDistanceKm: 0,
-    };
-  }
-
-  const pickupDistanceKm = calculateTerrainDistanceKm(vehicle.currentCityId, contract.originCityId, 'road').distanceKm;
-  const origCity = CITY_MAP[contract.originCityId];
-  if (origCity?.isIsland || CITY_MAP[vehicle.currentCityId]?.isIsland) {
-    return { ok: false, reason: 'Islands require Sea or Air.', pickupDistanceKm: 0 };
-  }
-  if (pickupDistanceKm > MAX_PICKUP_RADIUS_KM) {
-    return {
-      ok: false,
-      reason: `${pickupDistanceKm} km away (max ${MAX_PICKUP_RADIUS_KM} km pickup)`,
-      pickupDistanceKm,
-    };
-  }
-
-  return { ok: true, pickupDistanceKm };
+  const curName = CITY_MAP[vehicle.currentCityId]?.name ?? vehicle.currentCityId;
+  const origName = CITY_MAP[contract.originCityId]?.name ?? contract.originCityId;
+  return {
+    ok: false,
+    reason: `At ${curName} — relocate to ${origName}`,
+    pickupDistanceKm: calculateTerrainDistanceKm(vehicle.currentCityId, contract.originCityId, spec.mode).distanceKm,
+  };
 }
 
 export function queueContract(
@@ -1557,33 +1644,50 @@ export function dispatchContract(
 export function startReturnEmpty(
   state: GameState,
   vehicleUid: string,
-  targetCityId?: string
+  targetCityId?: string,
+  reassignHomeHub = false
 ): { state: GameState; error?: string } {
   const vehicle = state.vehicles.find((v) => v.uid === vehicleUid);
   if (!vehicle || vehicle.status !== 'idle') return { state, error: 'Vehicle is busy.' };
   const destCityId = targetCityId ?? vehicle.homeHubId;
-  if (vehicle.currentCityId === destCityId) return { state, error: 'Already at home hub.' };
+  if (vehicle.currentCityId === destCityId && (!reassignHomeHub || (vehicle.hubId || vehicle.homeHubId) === destCityId)) {
+    return { state, error: 'Vehicle is already stationed there.' };
+  }
   const dest = CITY_MAP[destCityId];
   if (!dest) return { state, error: 'Destination hub not found.' };
 
-  const spec = VEHICLE_MAP[vehicle.catalogId]!;
-  const modeErr = getModeAvailabilityError(vehicle.currentCityId, destCityId, spec.mode);
-  if (modeErr) return { state, error: modeErr };
-
-  const { distanceKm, waypoints } = calculateTerrainDistanceKm(vehicle.currentCityId, destCityId, spec.mode);
-  const est = estimateTripCosts({
-    vehicle,
-    distanceKm,
-    fuelPricesInr: state.fuelPricesInr,
-    originCityId: vehicle.currentCityId,
-    destCityId,
-    worldEvents: state.worldEvents,
-  });
-  const cost = est.fuelCostInr + est.tollCostInr;
-  if (state.cashInr < cost - 50000) {
-    return { state, error: `Need ${formatMoney(cost, state.currency)} for empty return fuel.` };
+  if (reassignHomeHub) {
+    const targetHub = state.hubs.find((h) => h.cityId === destCityId);
+    if (!targetHub) return { state, error: 'Destination must be an owned hub to assign a parking slot.' };
+    if ((vehicle.hubId || vehicle.homeHubId) !== destCityId) {
+      const slots = getHubSlotUsage(state, destCityId);
+      if (slots.free <= 0) {
+        return { state, error: `${dest.name} Hub parking is full (${slots.used}/${slots.capacity}). Upgrade it first.` };
+      }
+    }
+    if (vehicle.currentCityId === destCityId) {
+      return {
+        state: {
+          ...state,
+          vehicles: state.vehicles.map((v) =>
+            v.uid === vehicleUid ? { ...v, homeHubId: destCityId, hubId: destCityId } : v
+          ),
+          toasts: pushToast(state, 'success', 'Parking Slot Moved', `${VEHICLE_MAP[vehicle.catalogId]?.name} reassigned to ${dest.name} Hub.`),
+        },
+      };
+    }
   }
 
+  const reloc = estimateRelocationCost(state, vehicle, destCityId);
+  if (reloc.error) return { state, error: reloc.error };
+
+  const spec = VEHICLE_MAP[vehicle.catalogId]!;
+  const cost = reloc.totalCostInr;
+  if (state.cashInr < cost - 50000) {
+    return { state, error: `Need ${formatMoney(cost, state.currency)} for relocation fuel & driver wages.` };
+  }
+
+  const { waypoints } = calculateTerrainDistanceKm(vehicle.currentCityId, destCityId, spec.mode);
   const tripId = `tr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const trip: ActiveTrip = {
     id: tripId,
@@ -1592,25 +1696,26 @@ export function startReturnEmpty(
     kind: 'reposition',
     mode: spec.mode,
     phase: 'returning_empty',
-    label: `Returning empty to ${dest.name}`,
+    label: `Relocating empty to ${dest.name}`,
     originCityId: vehicle.currentCityId,
     destinationCityId: destCityId,
-    distanceKm,
+    distanceKm: reloc.distanceKm,
     progressKm: 0,
     highway: getCorridorHighway(vehicle.currentCityId, destCityId, spec.mode),
     startedAtHours: state.simHours,
-    deadlineAtHours: state.simHours + est.etaHours * 2,
+    deadlineAtHours: state.simHours + reloc.etaHours * 2,
     baseSpeedKmh: spec.speedKmh * 0.94,
     currentSpeedKmh: spec.speedKmh * 0.94,
     payoutInr: 0,
-    fuelCostInr: est.fuelCostInr,
-    tollCostInr: est.tollCostInr,
+    fuelCostInr: reloc.fuelCostInr,
+    tollCostInr: reloc.tollCostInr,
     weatherPenalty: 0,
     expresswayBoost: 0,
     breakdownPaused: false,
     breakdownSlowFactor: 1,
     isPendingEvent: false,
     waypoints,
+    relocateToHomeHubId: reassignHomeHub ? destCityId : undefined,
   };
 
   let next: GameState = {
@@ -1620,20 +1725,219 @@ export function startReturnEmpty(
     activeTrips: [...state.activeTrips, trip],
     vehicles: state.vehicles.map((v) =>
       v.uid === vehicleUid
-        ? { ...v, status: 'returning_empty', activeTripId: tripId, totalCostInr: v.totalCostInr + cost }
+        ? {
+            ...v,
+            status: 'returning_empty',
+            activeTripId: tripId,
+            totalCostInr: v.totalCostInr + cost,
+            ...(reassignHomeHub ? { homeHubId: destCityId, hubId: destCityId } : {}),
+          }
         : v
     ),
   };
-  next = addLedger(next, 'fuel', `Empty return fuel to ${dest.name}`, -est.fuelCostInr);
-  if (est.tollCostInr > 0) {
-    next = addLedger(next, 'tolls', `Empty return fees — ${trip.highway}`, -est.tollCostInr);
+  next = addLedger(next, 'fuel', `Relocation fuel → ${dest.name}`, -reloc.fuelCostInr);
+  if (reloc.driverWageInr > 0) {
+    next = addLedger(next, 'wages', `Relocation driver wage → ${dest.name}`, -reloc.driverWageInr);
   }
-  next.toasts = pushToast(next, 'info', 'Returning Empty', `${spec.name} deadheading back to ${dest.name} (${distanceKm} km).`);
+  if (reloc.tollCostInr > 0) {
+    next = addLedger(next, 'tolls', `Relocation fees — ${trip.highway}`, -reloc.tollCostInr);
+  }
+  next.toasts = pushToast(
+    next,
+    'info',
+    reassignHomeHub ? 'Relocating to New Hub' : 'Returning Empty',
+    `${spec.name} deadheading to ${dest.name} (${reloc.distanceKm} km · ${formatMoney(cost, state.currency, { compact: true })}).`
+  );
   return { state: next };
 }
 
-export function relocateVehicle(state: GameState, vehicleUid: string, destCityId: string) {
-  return startReturnEmpty(state, vehicleUid, destCityId);
+export function relocateVehicle(
+  state: GameState,
+  vehicleUid: string,
+  destCityId: string,
+  reassignHomeHub = false
+) {
+  return startReturnEmpty(state, vehicleUid, destCityId, reassignHomeHub);
+}
+
+export function togglePinnedContract(state: GameState, contractId: string): GameState {
+  const existing = state.pinnedContractIds ?? [];
+  const nextPinned = existing.includes(contractId)
+    ? existing.filter((id) => id !== contractId)
+    : [contractId, ...existing];
+  return { ...state, pinnedContractIds: nextPinned };
+}
+
+export function upsertBusSchedule(
+  state: GameState,
+  params: {
+    vehicleUid: string;
+    originCityId: string;
+    stopCityId?: string;
+    destinationCityId: string;
+    departureHour: number;
+    enabled: boolean;
+  }
+): { state: GameState; error?: string } {
+  const vehicle = state.vehicles.find((v) => v.uid === params.vehicleUid);
+  const spec = vehicle ? VEHICLE_MAP[vehicle.catalogId] : null;
+  if (!vehicle || !spec || spec.category !== 'bus') {
+    return { state, error: 'Only passenger buses can run scheduled timetables.' };
+  }
+  if (params.originCityId === params.destinationCityId) {
+    return { state, error: 'Origin and destination must be different cities.' };
+  }
+  const err = getModeAvailabilityError(params.originCityId, params.destinationCityId, 'road');
+  if (err) return { state, error: err };
+  const stopId =
+    params.stopCityId && params.stopCityId !== params.originCityId && params.stopCityId !== params.destinationCityId
+      ? params.stopCityId
+      : undefined;
+
+  const existing = (state.busSchedules ?? []).find((s) => s.vehicleUid === params.vehicleUid);
+  const schedule: BusSchedule = existing
+    ? {
+        ...existing,
+        originCityId: params.originCityId,
+        stopCityId: stopId,
+        destinationCityId: params.destinationCityId,
+        departureHour: Math.max(0, Math.min(23, Math.round(params.departureHour))),
+        enabled: params.enabled,
+      }
+    : {
+        id: `bs-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        vehicleUid: params.vehicleUid,
+        originCityId: params.originCityId,
+        stopCityId: stopId,
+        destinationCityId: params.destinationCityId,
+        departureHour: Math.max(0, Math.min(23, Math.round(params.departureHour))),
+        enabled: params.enabled,
+        lastRunDay: 0,
+        runsCompleted: 0,
+      };
+  const nextList = [
+    ...(state.busSchedules ?? []).filter((s) => s.vehicleUid !== params.vehicleUid),
+    schedule,
+  ];
+  const oName = CITY_MAP[schedule.originCityId]?.name;
+  const sName = schedule.stopCityId ? CITY_MAP[schedule.stopCityId]?.name : null;
+  const dName = CITY_MAP[schedule.destinationCityId]?.name;
+  return {
+    state: {
+      ...state,
+      busSchedules: nextList,
+      toasts: pushToast(
+        state,
+        'success',
+        'Bus Timetable Saved',
+        `${oName}${sName ? ` → ${sName}` : ''} → ${dName} daily at ${String(schedule.departureHour).padStart(2, '0')}:00.`
+      ),
+    },
+  };
+}
+
+export function deleteBusSchedule(state: GameState, vehicleUid: string): GameState {
+  return {
+    ...state,
+    busSchedules: (state.busSchedules ?? []).filter((s) => s.vehicleUid !== vehicleUid),
+    toasts: pushToast(state, 'info', 'Timetable Removed', 'Daily recurring bus service paused and cleared.'),
+  };
+}
+
+function dispatchScheduledBusRun(state: GameState, schedule: BusSchedule): GameState {
+  const vehicle = state.vehicles.find((v) => v.uid === schedule.vehicleUid);
+  const spec = vehicle ? VEHICLE_MAP[vehicle.catalogId] : null;
+  if (!vehicle || !spec || spec.category !== 'bus' || vehicle.status !== 'idle') return state;
+
+  const clock = formatSimClock(state.simHours);
+  const isWeekend = clock.day % 7 === 5 || clock.day % 7 === 6;
+  const hasFestival = state.worldEvents.some((e) => e.type === 'festival');
+  const occupancyPct = Math.min(
+    100,
+    Math.round((isWeekend ? 86 : 64) + (hasFestival ? 12 : 0) + (state.reputation - 3) * 6 + Math.random() * 10)
+  );
+  const legs: string[] = [schedule.originCityId];
+  if (schedule.stopCityId) legs.push(schedule.stopCityId);
+  legs.push(schedule.destinationCityId);
+
+  const firstFrom = vehicle.currentCityId === schedule.originCityId ? schedule.originCityId : vehicle.currentCityId;
+  const firstTo = vehicle.currentCityId === schedule.originCityId ? legs[1] : schedule.originCityId;
+  const legDist = legs.slice(0, -1).reduce((sum, id, i) => sum + calculateTerrainDistanceKm(id, legs[i + 1], 'road').distanceKm, 0);
+  const est = estimateTripCosts({
+    vehicle,
+    distanceKm: Math.max(20, legDist),
+    fuelPricesInr: state.fuelPricesInr,
+    originCityId: firstFrom,
+    destCityId: firstTo,
+    worldEvents: state.worldEvents,
+  });
+  const baseTicketYield = spec.capacityPax * (occupancyPct / 100) * (1.85 * legDist + 180);
+  const surgeMult = (isWeekend ? 1.18 : 1.0) * (hasFestival ? 1.2 : 1.0);
+  const payoutInr = Math.round((baseTicketYield * surgeMult) / 50) * 50;
+  const totalUpfront = est.fuelCostInr + est.tollCostInr;
+  if (state.cashInr < totalUpfront - 30000) return state;
+
+  const tripId = `tr-bus-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const trip: ActiveTrip = {
+    id: tripId,
+    vehicleUid: vehicle.uid,
+    contractId: null,
+    kind: 'passenger',
+    mode: 'road',
+    phase: vehicle.currentCityId === schedule.originCityId ? 'cargo' : 'pickup',
+    label: `Scheduled Bus (${occupancyPct}% occ.) → ${CITY_MAP[schedule.destinationCityId]?.name}`,
+    originCityId: firstFrom,
+    destinationCityId: firstTo,
+    cargoOriginCityId: schedule.originCityId,
+    cargoDestinationCityId: schedule.destinationCityId,
+    cargoDistanceKm: legDist,
+    cargoHighway: getCorridorHighway(schedule.originCityId, schedule.destinationCityId, 'road'),
+    distanceKm: calculateTerrainDistanceKm(firstFrom, firstTo, 'road').distanceKm,
+    progressKm: 0,
+    highway: getCorridorHighway(firstFrom, firstTo, 'road'),
+    startedAtHours: state.simHours,
+    deadlineAtHours: state.simHours + est.etaHours * 1.4 + 2,
+    baseSpeedKmh: spec.speedKmh,
+    currentSpeedKmh: spec.speedKmh,
+    payoutInr,
+    fuelCostInr: est.fuelCostInr,
+    tollCostInr: est.tollCostInr,
+    weatherPenalty: 0,
+    expresswayBoost: 0,
+    breakdownPaused: false,
+    breakdownSlowFactor: 1,
+    isPendingEvent: false,
+    routeStops: legs,
+    currentStopIndex: 0,
+    seatOccupancyPct: occupancyPct,
+    isScheduledBus: true,
+    scheduleId: schedule.id,
+  };
+
+  let next: GameState = {
+    ...state,
+    cashInr: state.cashInr - totalUpfront,
+    activeTrips: [...state.activeTrips, trip],
+    busSchedules: (state.busSchedules ?? []).map((s) =>
+      s.id === schedule.id
+        ? { ...s, lastRunDay: clock.day, lastOccupancyPct: occupancyPct, lastRevenueInr: payoutInr, runsCompleted: s.runsCompleted + 1 }
+        : s
+    ),
+    vehicles: state.vehicles.map((v) =>
+      v.uid === vehicle.uid
+        ? { ...v, status: trip.phase === 'pickup' ? 'en_route_to_pickup' : 'en_route_with_cargo', activeTripId: tripId, totalCostInr: v.totalCostInr + totalUpfront }
+        : v
+    ),
+  };
+  next = addLedger(next, 'fuel', `Scheduled bus fuel (${occupancyPct}% occ.)`, -est.fuelCostInr);
+  if (est.tollCostInr > 0) next = addLedger(next, 'tolls', `Scheduled bus tolls`, -est.tollCostInr);
+  next.toasts = pushToast(
+    next,
+    'info',
+    `Scheduled Bus Departed`,
+    `${CITY_MAP[schedule.originCityId]?.name} → ${CITY_MAP[schedule.destinationCityId]?.name} · ${occupancyPct}% seats${isWeekend ? ' (Weekend surge)' : ''}.`
+  );
+  return next;
 }
 
 export function dismissBackhaulPrompt(state: GameState): GameState {
@@ -2318,6 +2622,28 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
             : v
         );
       } else if (trip.phase === 'cargo') {
+        // Multi-stop passenger bus routing: advance cleanly to next stop before final arrival
+        if (trip.routeStops && trip.routeStops.length > 2) {
+          const idx = (trip.currentStopIndex ?? 0) + 1;
+          if (idx < trip.routeStops.length - 1) {
+            const nextStop = trip.routeStops[idx + 1];
+            const legDist = calculateTerrainDistanceKm(trip.destinationCityId, nextStop, trip.mode).distanceKm;
+            remainingTrips.push({
+              ...trip,
+              originCityId: trip.destinationCityId,
+              destinationCityId: nextStop,
+              distanceKm: legDist,
+              progressKm: 0,
+              currentStopIndex: idx,
+              highway: getCorridorHighway(trip.destinationCityId, nextStop, trip.mode),
+              label: `Bus leg → ${CITY_MAP[nextStop]?.name}`,
+            });
+            next.vehicles = next.vehicles.map((v) =>
+              v.uid === vehicle.uid ? { ...v, currentCityId: trip.destinationCityId } : v
+            );
+            continue;
+          }
+        }
         // Arrived at destination → start UNLOADING timer!
         const destHub = next.hubs.find((h) => h.cityId === trip.destinationCityId);
         const unloadHours = getBaseTurnaroundHours(trip.mode) * (destHub ? getTurnaroundMultiplier(destHub.level) : 1.0);
@@ -2628,6 +2954,15 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
   }
   if (newlyUnlocked.length > 0) {
     next.milestonesUnlocked = [...next.milestonesUnlocked, ...newlyUnlocked];
+  }
+
+  // Scheduled Bus Timetables — auto-dispatch daily runs at configured departure hour
+  const curClock = formatSimClock(next.simHours);
+  for (const sched of next.busSchedules ?? []) {
+    if (!sched.enabled) continue;
+    if (sched.lastRunDay >= curClock.day) continue;
+    if (curClock.hour < sched.departureHour) continue;
+    next = dispatchScheduledBusRun(next, sched);
   }
 
   // Late-game automated managers, inbox alerts/offers, Mega Projects, FX shifts & hedge expiry

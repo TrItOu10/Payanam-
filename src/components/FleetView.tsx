@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BatteryCharging, Clock, CornerUpLeft, Globe, Lock, MapPin, Navigation, Search, ShoppingBag, Trash2, Truck, UserCheck, Wrench, X } from 'lucide-react';
+import { ArrowLeftRight, BatteryCharging, CalendarClock, Clock, CornerUpLeft, Globe, Lock, MapPin, Navigation, Scale, Search, ShoppingBag, Trash2, Truck, UserCheck, Wrench, X } from 'lucide-react';
 import {
   CATEGORY_META_MAP,
   VEHICLE_CATALOG,
@@ -12,6 +12,7 @@ import { CITY_MAP } from '../data/cities';
 import { FuelType, GameState, ReturnPolicy, VehicleCategory, VehicleStatus } from '../types/game';
 import {
   calculateNetWorthInr,
+  getHubSlotUsage,
   getServiceCostInr,
   getTotalFleetCapacity,
   getVehicleProfitability,
@@ -19,6 +20,9 @@ import {
 } from '../engine/simulation';
 import { formatDurationHours, formatKm, formatMoney } from '../utils/format';
 import { VehicleSilhouette } from './VehicleSilhouette';
+import { RelocateVehicleModal } from './RelocateVehicleModal';
+import { BusScheduleModal } from './BusScheduleModal';
+import { CompareVehiclesModal } from './CompareVehiclesModal';
 
 interface Props {
   state: GameState;
@@ -27,6 +31,16 @@ interface Props {
   onServiceVehicle: (vehicleUid: string) => void;
   onServiceAllIdle: () => void;
   onReturnEmpty: (vehicleUid: string, homeHubId: string) => void;
+  onRelocateVehicle: (vehicleUid: string, destCityId: string, reassignHomeHub: boolean) => void;
+  onSaveBusSchedule: (params: {
+    vehicleUid: string;
+    originCityId: string;
+    stopCityId?: string;
+    destinationCityId: string;
+    departureHour: number;
+    enabled: boolean;
+  }) => void;
+  onDeleteBusSchedule: (vehicleUid: string) => void;
   onSetReturnPolicy: (vehicleUid: string, policy: ReturnPolicy) => void;
   onClearQueuedContract: (vehicleUid: string) => void;
   onSwapReliefDriver: (vehicleUid: string) => void;
@@ -79,6 +93,9 @@ export function FleetView({
   onServiceVehicle,
   onServiceAllIdle,
   onReturnEmpty,
+  onRelocateVehicle,
+  onSaveBusSchedule,
+  onDeleteBusSchedule,
   onSetReturnPolicy,
   onClearQueuedContract,
   onSwapReliefDriver,
@@ -93,11 +110,18 @@ export function FleetView({
   const [confirmSellUid, setConfirmSellUid] = useState<string | null>(null);
   const [fleetFilter, setFleetFilter] = useState<FleetFilter>('all');
   const [fleetSort, setFleetSort] = useState<FleetSort>('profit');
+  const [relocateUid, setRelocateUid] = useState<string | null>(null);
+  const [scheduleBusUid, setScheduleBusUid] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareLeftId, setCompareLeftId] = useState<string>(VEHICLE_CATALOG[0]?.id ?? '');
+  const [compareRightId, setCompareRightId] = useState<string>(VEHICLE_CATALOG[1]?.id ?? VEHICLE_CATALOG[0]?.id ?? '');
 
   const fleetCap = getTotalFleetCapacity(state);
   const netWorth = calculateNetWorthInr(state);
   const levelInfo = getCompanyLevel(netWorth);
   const activeHubId = state.hubs.some((h) => h.cityId === deployCityId) ? deployCityId : state.hqCityId;
+  const activeHubSlots = getHubSlotUsage(state, activeHubId);
+  const anyHubHasFreeSlot = state.hubs.some((h) => getHubSlotUsage(state, h.cityId).free > 0);
 
   const serviceAllCost = useMemo(() => {
     return state.vehicles
@@ -283,6 +307,26 @@ export function FleetView({
                     : spec.isCrossBorderRake
                     ? 'Cross-Border Rake'
                     : null;
+                  const specialtyTag =
+                    spec.specialty === 'reefer'
+                      ? 'Reefer'
+                      : spec.specialty === 'tanker'
+                      ? 'Tanker'
+                      : spec.specialty === 'flatbed'
+                      ? 'Flatbed'
+                      : spec.specialty === 'ev_van'
+                      ? 'EV Van'
+                      : null;
+                  const busSchedule =
+                    spec.category === 'bus'
+                      ? (state.busSchedules ?? []).find((s) => s.vehicleUid === v.uid)
+                      : undefined;
+                  const homeHubIdResolved = v.hubId || v.homeHubId;
+                  const homeHubSlots = getHubSlotUsage(state, homeHubIdResolved);
+                  const etaHours =
+                    trip && trip.phase !== 'loading' && trip.phase !== 'unloading'
+                      ? Math.max(0.1, (trip.distanceKm - trip.progressKm) / Math.max(15, trip.currentSpeedKmh || spec.speedKmh))
+                      : 0;
 
                   return (
                     <div
@@ -297,11 +341,18 @@ export function FleetView({
                             </h3>
                             <div className="text-xs text-slate-400 font-mono-num mt-0.5">
                               {v.registrationNo} · {spec.mode.toUpperCase()}
-                              {intlTag ? ` · ${intlTag}` : ''} ·{' '}
+                              {intlTag ? ` · ${intlTag}` : ''}
+                              {specialtyTag ? ` · ${specialtyTag}` : ''} ·{' '}
                               {spec.capacityPax > 0 ? `${spec.capacityPax} seats` : `${(spec.capacityKg / 1000).toFixed(spec.capacityKg >= 10000 ? 0 : 2)}t`}
                             </div>
                           </div>
-                          <VehicleSilhouette category={spec.category} className="w-16 h-9 shrink-0" />
+                          <VehicleSilhouette
+                            category={spec.category}
+                            specialty={spec.specialty}
+                            catalogId={spec.id}
+                            fuelType={spec.fuelType}
+                            className="w-20 h-11 shrink-0"
+                          />
                         </div>
 
                         {/* Live Profitability Analytics Strip */}
@@ -350,8 +401,8 @@ export function FleetView({
                                 trip.phase !== 'unloading' &&
                                 v.status !== 'idle' &&
                                 v.status !== 'breakdown' && (
-                                  <span className="block text-[11px] text-slate-400 font-normal truncate">
-                                    → {CITY_MAP[trip.destinationCityId]?.name}
+                                  <span className="block text-[11px] text-slate-300 font-normal truncate font-mono-num">
+                                    In Transit: {CITY_MAP[trip.originCityId]?.name} → {CITY_MAP[trip.destinationCityId]?.name} · ETA {formatDurationHours(etaHours)}
                                   </span>
                                 )}
                             </div>
@@ -364,15 +415,37 @@ export function FleetView({
                               className="flex items-center gap-1 font-medium text-slate-200 hover:text-amber-400 mt-0.5 cursor-pointer"
                             >
                               <MapPin className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{city?.name}</span>
+                              <span className="truncate">
+                                {trip && trip.phase !== 'loading' && trip.phase !== 'unloading' && v.status !== 'idle' && v.status !== 'breakdown'
+                                  ? `${CITY_MAP[trip.originCityId]?.name} → ${CITY_MAP[trip.destinationCityId]?.name}`
+                                  : city?.name}
+                              </span>
                             </button>
-                            {awayFromHome && (
-                              <div className="text-[11px] text-slate-500 truncate">
-                                Home: {homeHub?.name}
-                              </div>
-                            )}
+                            <div className="text-[11px] text-slate-500 truncate font-mono-num">
+                              {awayFromHome ? `Home: ${homeHub?.name}` : 'Parked at home'} · {homeHubSlots.used}/{homeHubSlots.capacity} slots
+                            </div>
                           </div>
                         </div>
+
+                        {/* Bus Daily Timetable Summary */}
+                        {busSchedule && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-300 pt-1.5 border-t border-slate-800/60">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {busSchedule.enabled ? 'Daily' : 'Paused'} {String(busSchedule.departureHour).padStart(2, '0')}:00 ·{' '}
+                                {CITY_MAP[busSchedule.originCityId]?.name}
+                                {busSchedule.stopCityId ? ` → ${CITY_MAP[busSchedule.stopCityId]?.name}` : ''} →{' '}
+                                {CITY_MAP[busSchedule.destinationCityId]?.name}
+                              </span>
+                            </div>
+                            {busSchedule.lastOccupancyPct != null && (
+                              <span className="font-mono-num text-slate-400 shrink-0">
+                                {busSchedule.lastOccupancyPct}% occ
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         {/* Queued Contract Indicator */}
                         {queuedContract && (
@@ -455,10 +528,36 @@ export function FleetView({
                           <button
                             type="button"
                             onClick={() => onQuickDispatchFromCity(v.currentCityId)}
-                            className="flex-1 min-h-[38px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            className="flex-1 min-h-[44px] sm:min-h-[38px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Navigation className="w-3.5 h-3.5" />
                             Dispatch
+                          </button>
+                        )}
+                        {v.status === 'idle' && state.hubs.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setRelocateUid(v.uid)}
+                            title="Relocate to another owned hub"
+                            className="min-h-[44px] sm:min-h-[38px] px-3 rounded-lg border border-slate-700 hover:border-sky-500/60 text-sky-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            Relocate
+                          </button>
+                        )}
+                        {spec.category === 'bus' && (
+                          <button
+                            type="button"
+                            onClick={() => setScheduleBusUid(v.uid)}
+                            title="Schedule daily passenger timetable"
+                            className={`min-h-[44px] sm:min-h-[38px] px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                              busSchedule?.enabled
+                                ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+                                : 'border-slate-700 hover:border-emerald-500/50 text-slate-200'
+                            }`}
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" />
+                            {busSchedule ? 'Timetable' : 'Schedule'}
                           </button>
                         )}
                         {v.status === 'idle' && awayFromHome && (
@@ -466,10 +565,10 @@ export function FleetView({
                             type="button"
                             onClick={() => onReturnEmpty(v.uid, v.homeHubId)}
                             title={`Return empty to ${homeHub?.name}`}
-                            className="min-h-[38px] px-3 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                            className="min-h-[44px] sm:min-h-[38px] px-3 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <CornerUpLeft className="w-3.5 h-3.5" />
-                            Return Home
+                            Home
                           </button>
                         )}
                         <button
@@ -591,37 +690,55 @@ export function FleetView({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 sm:w-48">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[140px] sm:w-44">
                 <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={dealerSearch}
                   onChange={(e) => setDealerSearch(e.target.value)}
                   placeholder="Search model..."
-                  className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#111827] border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                  className="w-full h-10 pl-8 pr-3 rounded-lg bg-[#111827] border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
                 />
               </div>
-              {state.hubs.length > 1 && (
-                <select
-                  value={activeHubId}
-                  onChange={(e) => setDeployCityId(e.target.value)}
-                  aria-label="Delivery hub"
-                  className="h-9 px-3 rounded-lg bg-[#111827] border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-amber-500"
-                >
-                  {state.hubs.map((h) => {
-                    const c = CITY_MAP[h.cityId];
-                    const tags = [c?.railHub && 'Rail', c?.isPort && 'Port', c?.hasAirport && 'Air'].filter(Boolean).join('/');
-                    return (
-                      <option key={h.cityId} value={h.cityId}>
-                        → {c?.name}{tags ? ` (${tags})` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
+              <select
+                value={activeHubId}
+                onChange={(e) => setDeployCityId(e.target.value)}
+                aria-label="Delivery hub"
+                className="h-10 px-3 rounded-lg bg-[#111827] border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-amber-500"
+              >
+                {state.hubs.map((h) => {
+                  const c = CITY_MAP[h.cityId];
+                  const su = getHubSlotUsage(state, h.cityId);
+                  const tags = [c?.railHub && 'Rail', c?.isPort && 'Port', c?.hasAirport && 'Air'].filter(Boolean).join('/');
+                  return (
+                    <option key={h.cityId} value={h.cityId}>
+                      → {c?.name} (L{h.level}) — {su.used}/{su.capacity} Slots{tags ? ` · ${tags}` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                onClick={() => setCompareOpen(true)}
+                className="h-10 px-3 rounded-lg bg-[#111827] border border-slate-700 hover:border-amber-500/60 text-amber-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                Compare
+              </button>
             </div>
           </div>
+
+          {activeHubSlots.free <= 0 && (
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span>
+                <strong className="text-rose-300">{CITY_MAP[activeHubId]?.name} Hub is full</strong> ({activeHubSlots.used}/{activeHubSlots.capacity} parking slots used).{' '}
+                {anyHubHasFreeSlot
+                  ? 'Select another hub with open parking above, or upgrade this hub.'
+                  : 'Upgrade an owned hub or purchase a new hub to unlock more parking slots.'}
+              </span>
+            </div>
+          )}
 
           {selectedCatMeta && selectedCatLocked && (
             <div className="p-4 rounded-2xl bg-[#0D1420] border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -646,7 +763,7 @@ export function FleetView({
               {filteredCatalog.map((item) => {
                 const unlocked = isCategoryUnlocked(item.category, netWorth);
                 const affordable = state.cashInr >= item.priceInr;
-                const slotAvailable = state.vehicles.length < fleetCap;
+                const slotAvailable = activeHubSlots.free > 0;
                 const deployCity = CITY_MAP[activeHubId];
                 const infraOk =
                   item.mode === 'road' ||
@@ -661,6 +778,16 @@ export function FleetView({
                   : item.isCrossBorderRake
                   ? 'Cross-Border Rake'
                   : null;
+                const specTag =
+                  item.specialty === 'reefer'
+                    ? 'Cold Chain'
+                    : item.specialty === 'tanker'
+                    ? 'Tanker'
+                    : item.specialty === 'flatbed'
+                    ? 'Flatbed'
+                    : item.specialty === 'ev_van'
+                    ? 'EV Van'
+                    : null;
 
                 return (
                   <div
@@ -674,6 +801,9 @@ export function FleetView({
                         <div className="min-w-0">
                           <div className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
                             <span>{item.brand} · {item.mode.toUpperCase()} · {formatFuelType(item.fuelType)}</span>
+                            {specTag && (
+                              <span className="text-cyan-400 font-medium">{specTag}</span>
+                            )}
                             {flagshipTag && (
                               <span className="text-sky-400 font-medium flex items-center gap-0.5">
                                 <Globe className="w-3 h-3" /> {flagshipTag}
@@ -684,7 +814,13 @@ export function FleetView({
                             {item.name}
                           </h3>
                         </div>
-                        <VehicleSilhouette category={item.category} className="w-16 h-9 shrink-0" />
+                        <VehicleSilhouette
+                          category={item.category}
+                          specialty={item.specialty}
+                          catalogId={item.id}
+                          fuelType={item.fuelType}
+                          className="w-20 h-11 shrink-0"
+                        />
                       </div>
 
                       <p className="text-xs text-slate-400 leading-relaxed">{item.shortDesc}</p>
@@ -740,22 +876,40 @@ export function FleetView({
                           {formatMoney(item.priceInr, state.currency, { compact: true })}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onBuyVehicle(item.id, activeHubId)}
-                        disabled={!canBuy}
-                        className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
-                      >
-                        {!unlocked
-                          ? `Lv.${item.unlockLevel} Req.`
-                          : !slotAvailable
-                          ? 'Yard Full'
-                          : !infraOk
-                          ? `Need ${item.mode === 'sea' ? 'Port' : item.mode === 'air' ? 'Airport' : 'Rail'}`
-                          : affordable
-                          ? 'Buy Asset'
-                          : 'Low Cash'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompareRightId(item.id);
+                            if (compareLeftId === item.id) {
+                              const alt = VEHICLE_CATALOG.find((x) => x.id !== item.id);
+                              if (alt) setCompareLeftId(alt.id);
+                            }
+                            setCompareOpen(true);
+                          }}
+                          title="Compare model"
+                          aria-label={`Compare ${item.name}`}
+                          className="min-h-[44px] sm:min-h-[40px] w-10 rounded-xl border border-slate-700 hover:border-amber-500/50 text-slate-400 hover:text-amber-300 flex items-center justify-center cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onBuyVehicle(item.id, activeHubId)}
+                          disabled={!canBuy}
+                          className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {!unlocked
+                            ? `Lv.${item.unlockLevel} Req.`
+                            : !slotAvailable
+                            ? 'Hub Full'
+                            : !infraOk
+                            ? `Need ${item.mode === 'sea' ? 'Port' : item.mode === 'air' ? 'Airport' : 'Rail'}`
+                            : affordable
+                            ? 'Buy Asset'
+                            : 'Low Cash'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -763,6 +917,46 @@ export function FleetView({
             </div>
           )}
         </div>
+      )}
+
+      {relocateUid && (() => {
+        const v = state.vehicles.find((x) => x.uid === relocateUid);
+        if (!v) return null;
+        return (
+          <RelocateVehicleModal
+            state={state}
+            vehicle={v}
+            onClose={() => setRelocateUid(null)}
+            onConfirm={onRelocateVehicle}
+          />
+        );
+      })()}
+
+      {scheduleBusUid && (() => {
+        const v = state.vehicles.find((x) => x.uid === scheduleBusUid);
+        if (!v) return null;
+        const existing = (state.busSchedules ?? []).find((s) => s.vehicleUid === scheduleBusUid);
+        return (
+          <BusScheduleModal
+            state={state}
+            vehicle={v}
+            existing={existing}
+            onClose={() => setScheduleBusUid(null)}
+            onSave={onSaveBusSchedule}
+            onDelete={onDeleteBusSchedule}
+          />
+        );
+      })()}
+
+      {compareOpen && (
+        <CompareVehiclesModal
+          state={state}
+          leftId={compareLeftId}
+          rightId={compareRightId}
+          onChangeLeft={setCompareLeftId}
+          onChangeRight={setCompareRightId}
+          onClose={() => setCompareOpen(false)}
+        />
       )}
     </div>
   );
