@@ -220,6 +220,13 @@ export interface Contract {
   specialtyBonusPct?: number;
   routeStops?: string[];
   seatOccupancyPct?: number;
+  isMegaProject?: boolean;
+  projectId?: string;
+  projectRemainingTonnes?: number;
+  projectTotalTonnes?: number;
+  projectCompletionBonusInr?: number;
+  projectPenaltyInr?: number;
+  projectAllowedModes?: TransportMode[];
 }
 
 export interface ActiveTrip {
@@ -451,6 +458,7 @@ export interface ToastNotice {
   title: string;
   message: string;
   timestamp: number;
+  category?: 'delivery' | 'alert' | 'action' | 'milestone';
 }
 
 export interface DailyPnLSummary {
@@ -560,7 +568,9 @@ export interface MegaProject {
   penaltyInr: number;
   ratingBoost: number;
   perTripRateInrPerTonne: number;
-  status: 'active' | 'completed' | 'failed';
+  status: 'available' | 'active' | 'completed' | 'failed' | 'expired';
+  durationDays?: number;
+  acceptedAtHours?: number;
   isInternational?: boolean;
   assignedVehicleUids: string[];
 }

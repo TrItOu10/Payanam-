@@ -64,9 +64,9 @@ export const MANAGER_CATALOG: ManagerMeta[] = [
     subtitle: 'Automated outbound matching',
     monthlySalaryInr: 210000,
     bullets: [
-      'Auto-assigns idle hub vehicles to profitable outbound contracts.',
-      'Strictly honors each vehicle’s Return Policy & hub proximity.',
-      'Skips EVs with low battery and vehicles awaiting service.',
+      'Auto-assigns idle hub vehicles to profitable outbound spot contracts.',
+      'Also dispatches eligible vehicles to accepted Mega Projects before deadline.',
+      'Strictly honors Return Policy, hub proximity, EV charge & condition.',
     ],
   },
 ];
@@ -162,7 +162,8 @@ function localPushToast(
   state: GameState,
   tone: ToastNotice['tone'],
   title: string,
-  message: string
+  message: string,
+  category?: ToastNotice['category']
 ): ToastNotice[] {
   const notice: ToastNotice = {
     id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -170,6 +171,7 @@ function localPushToast(
     title,
     message,
     timestamp: Date.now(),
+    category,
   };
   return [notice, ...state.toasts].slice(0, 4);
 }
@@ -261,11 +263,53 @@ export function resolveInboxAction(
   state: GameState,
   messageId: string,
   actionId: string
-): { state: GameState; error?: string; acceptedContractId?: string } {
+): {
+  state: GameState;
+  error?: string;
+  acceptedContractId?: string;
+  breakdownChoice?: 'mechanic' | 'tow';
+  openBackhaul?: boolean;
+} {
   const msg = (state.inboxMessages ?? []).find((m) => m.id === messageId);
   if (!msg || msg.resolved) return { state };
   const action = msg.actions?.find((a) => a.id === actionId);
   if (!action) return { state };
+
+  if (actionId === 'bd_mechanic' || actionId === 'bd_tow') {
+    return {
+      state: {
+        ...state,
+        inboxMessages: (state.inboxMessages ?? []).map((m) =>
+          m.id === messageId ? { ...m, read: true } : m
+        ),
+      },
+      breakdownChoice: actionId === 'bd_mechanic' ? 'mechanic' : 'tow',
+    };
+  }
+
+  if (actionId === 'open_backhaul') {
+    return {
+      state: {
+        ...state,
+        inboxMessages: (state.inboxMessages ?? []).map((m) =>
+          m.id === messageId ? { ...m, read: true, resolved: true, resolvedLabel: 'Opened Return Options' } : m
+        ),
+      },
+      openBackhaul: true,
+    };
+  }
+
+  if (actionId === 'dismiss_backhaul') {
+    return {
+      state: {
+        ...state,
+        pendingBackhaul: null,
+        inboxMessages: (state.inboxMessages ?? []).map((m) =>
+          m.id === messageId ? { ...m, read: true, resolved: true, resolvedLabel: 'Kept Parked' } : m
+        ),
+      },
+    };
+  }
 
   if (msg.type === 'direct_offer' && msg.contractData) {
     if (actionId === 'decline') {
@@ -813,15 +857,132 @@ export function generateMegaProject(state: GameState): MegaProject | null {
     totalTonnes: scaledTonnes,
     deliveredTonnes: 0,
     inTransitTonnes: 0,
-    deadlineAtHours: state.simHours + tpl.durationDays * 24,
+    deadlineAtHours: state.simHours + Math.max(4, Math.min(7, tpl.durationDays)) * 24,
     createdAtHours: state.simHours,
+    durationDays: tpl.durationDays,
     completionBonusInr: Math.round(tpl.bonusInr * Math.max(0.5, scaleFactor)),
     penaltyInr: Math.round(tpl.penaltyInr * Math.max(0.4, scaleFactor)),
     ratingBoost: tpl.ratingBoost,
     perTripRateInrPerTonne: tpl.ratePerTonne,
-    status: 'active',
+    status: 'available',
     isInternational: tpl.isInternational,
     assignedVehicleUids: [],
+  };
+}
+
+export function acceptMegaProject(
+  state: GameState,
+  projectId: string
+): { state: GameState; error?: string } {
+  const project = (state.activeProjects ?? []).find((p) => p.id === projectId);
+  if (!project) return { state, error: 'Mega Project tender not found.' };
+  if (project.status !== 'available') return { state, error: 'This tender is no longer open.' };
+  const durationDays = project.durationDays ?? 10;
+  const next: GameState = {
+    ...state,
+    activeProjects: (state.activeProjects ?? []).map((p) =>
+      p.id === projectId
+        ? {
+            ...p,
+            status: 'active',
+            acceptedAtHours: state.simHours,
+            deadlineAtHours: state.simHours + durationDays * 24,
+          }
+        : p
+    ),
+    toasts: localPushToast(
+      state,
+      'success',
+      'Mega Project Accepted',
+      `${project.title} is now active (${durationDays}d deadline). Assign loads from Spot Loads or Mega Projects, or let Dispatch Coordinator handle it.`,
+      'action'
+    ),
+  };
+  return { state: next };
+}
+
+export function declineMegaProject(state: GameState, projectId: string): GameState {
+  const project = (state.activeProjects ?? []).find((p) => p.id === projectId);
+  if (!project || project.status !== 'available') return state;
+  return {
+    ...state,
+    activeProjects: (state.activeProjects ?? []).filter((p) => p.id !== projectId),
+    toasts: localPushToast(
+      state,
+      'info',
+      'Tender Declined',
+      `${project.title} declined with no penalty.`,
+      'action'
+    ),
+  };
+}
+
+export function buildProjectSpotContract(
+  project: MegaProject,
+  state: GameState
+): Contract | null {
+  if (project.status !== 'active') return null;
+  const remainingTonnes = Number(
+    Math.max(0, project.totalTonnes - project.deliveredTonnes - project.inTransitTonnes).toFixed(2)
+  );
+  if (remainingTonnes <= 0) return null;
+
+  const preferredMode: TransportMode =
+    project.allowedModes.find((m) =>
+      state.vehicles.some((v) => v.status === 'idle' && canVehicleRunProject(v, project).ok && VEHICLE_MAP[v.catalogId]?.mode === m)
+    ) ??
+    project.allowedModes[0] ??
+    'road';
+
+  const { distanceKm } = calculateTerrainDistanceKm(
+    project.originCityId,
+    project.destinationCityId,
+    preferredMode
+  );
+  const sampleVeh = state.vehicles.find((v) => canVehicleRunProject(v, project).ok);
+  const sampleCapTonnes = sampleVeh
+    ? Math.max(0.5, (VEHICLE_MAP[sampleVeh.catalogId]?.capacityKg ?? 10000) / 1000)
+    : 10;
+  const estHaulTonnes = Number(Math.min(remainingTonnes, sampleCapTonnes).toFixed(2));
+  const estPayout = Math.round(estHaulTonnes * project.perTripRateInrPerTonne);
+  const hoursLeft = Math.max(0.5, Number((project.deadlineAtHours - state.simHours).toFixed(1)));
+
+  return {
+    id: `mega:${project.id}`,
+    kind: 'freight',
+    mode: preferredMode,
+    title: project.title,
+    cargo: `${project.cargo} (${remainingTonnes}t left)`,
+    originCityId: project.originCityId,
+    destinationCityId: project.destinationCityId,
+    distanceKm,
+    highway: getCorridorHighway(project.originCityId, project.destinationCityId, preferredMode),
+    requiredCategory:
+      preferredMode === 'air'
+        ? 'air'
+        : preferredMode === 'sea'
+        ? 'sea'
+        : preferredMode === 'rail'
+        ? 'rail'
+        : 'heavy',
+    requiredCapacityKg: 500,
+    requiredCapacityPax: 0,
+    basePayoutInr: estPayout,
+    payoutInr: estPayout,
+    surgeMultiplier: 1,
+    hubBonusApplied: state.hubs.some((h) => h.cityId === project.originCityId),
+    expiresAtHours: project.deadlineAtHours,
+    createdAtHours: project.createdAtHours,
+    deadlineHours: hoursLeft,
+    isInternational: project.isInternational,
+    isNegotiationLocked: true,
+    isMegaProject: true,
+    projectId: project.id,
+    projectRemainingTonnes: remainingTonnes,
+    projectTotalTonnes: project.totalTonnes,
+    projectCompletionBonusInr: project.completionBonusInr,
+    projectPenaltyInr: project.penaltyInr,
+    projectAllowedModes: project.allowedModes,
   };
 }
 
@@ -965,7 +1126,8 @@ export function assignVehicleToProject(
     next,
     'success',
     'Project Vehicle Dispatched',
-    `${spec.name} carrying ${haulTonnes}t for ${project.title}.`
+    `${spec.name} carrying ${haulTonnes}t for ${project.title}.`,
+    'delivery'
   );
   return { state: next };
 }
@@ -987,17 +1149,20 @@ export function runLateGameTick(
   let managers = [...(next.managers ?? [])];
   let inbox = [...(next.inboxMessages ?? [])];
 
-  // Ensure initial 1–2 Mega Projects exist on board
-  const activeProjList = (next.activeProjects ?? []).filter((p) => p.status === 'active');
+  // Ensure 1–2 optional Mega Project tenders exist on the board
+  const openProjList = (next.activeProjects ?? []).filter(
+    (p) => p.status === 'available' || p.status === 'active'
+  );
   if (
-    activeProjList.length < 2 &&
+    openProjList.length < 2 &&
     next.simHours - (next.lastProjectCheckHours ?? 0) >= 12
   ) {
     const newProj = generateMegaProject(next);
     if (newProj) {
+      const kept = (next.activeProjects ?? []).filter((p) => p.status !== 'expired');
       next = {
         ...next,
-        activeProjects: [newProj, ...(next.activeProjects ?? [])].slice(0, 6),
+        activeProjects: [newProj, ...kept].slice(0, 6),
         lastProjectCheckHours: next.simHours,
       };
     } else {
@@ -1054,10 +1219,13 @@ export function runLateGameTick(
     });
     next = { ...next, activeHedges: { fuel: remainingFuel, forex: remainingForex } };
 
-    // Check missed deadlines on Mega Projects
+    // Check deadlines: unaccepted offers expire harmlessly; ONLY accepted ('active') projects incur a penalty
     next = {
       ...next,
       activeProjects: (next.activeProjects ?? []).map((p) => {
+        if (p.status === 'available' && next.simHours > p.deadlineAtHours) {
+          return { ...p, status: 'expired' as const };
+        }
         if (p.status === 'active' && next.simHours > p.deadlineAtHours) {
           next = localAddLedger(next, 'events', `Mega Project penalty — ${p.title}`, -p.penaltyInr);
           next = {
@@ -1072,7 +1240,14 @@ export function runLateGameTick(
             body: `Delivered ${p.deliveredTonnes}/${p.totalTonnes}t before deadline. Penalty charged: ${formatMoney(p.penaltyInr, next.currency)}.`,
             createdAtHours: next.simHours,
           });
-          return { ...p, status: 'failed' };
+          next.toasts = localPushToast(
+            next,
+            'danger',
+            'Mega Project Fine Charged',
+            `${p.title} missed deadline — ${formatMoney(p.penaltyInr, next.currency)} penalty applied.`,
+            'alert'
+          );
+          return { ...p, status: 'failed' as const };
         }
         return p;
       }),
@@ -1137,7 +1312,7 @@ export function runLateGameTick(
     }
   }
 
-  // Manager 3: Dispatch Coordinator — auto-assign idle vehicles matching policy
+  // Manager 3: Dispatch Coordinator — auto-assign idle vehicles to accepted Mega Projects & spot contracts
   const dispIdx = managers.findIndex((m) => m.role === 'dispatch' && m.hired && m.enabled);
   if (dispIdx >= 0 && next.cashInr > 120000) {
     let dispatchedCount = 0;
@@ -1145,6 +1320,27 @@ export function runLateGameTick(
       if (v.status !== 'idle' || v.condition < 30 || v.activeTripId) continue;
       const spec = VEHICLE_MAP[v.catalogId];
       if (spec?.isEv && (v.batteryPct ?? 100) < 25) continue;
+
+      // Priority 1: Accepted Mega Projects with remaining tonnage (helps beat deadlines & avoid fines)
+      const matchingProjects = (next.activeProjects ?? [])
+        .filter((p) => {
+          if (p.status !== 'active') return false;
+          const remaining = p.totalTonnes - p.deliveredTonnes - p.inTransitTonnes;
+          return remaining > 0 && canVehicleRunProject(v, p).ok;
+        })
+        .sort((a, b) => a.deadlineAtHours - b.deadlineAtHours);
+
+      if (matchingProjects.length > 0) {
+        const res = assignVehicleToProject(next, matchingProjects[0].id, v.uid);
+        if (!res.error) {
+          next = res.state;
+          dispatchedCount += 1;
+          if (dispatchedCount >= 2) break; // gentle throttle per tick
+          continue;
+        }
+      }
+
+      // Priority 2: Profitable spot contracts matching return policy
       const candidates = next.contracts
         .filter((c) => c.expiresAtHours > next.simHours && callbacks.canVehicleTakeContract(v, c, next.hubs).ok)
         .sort((a, b) => b.payoutInr - a.payoutInr);

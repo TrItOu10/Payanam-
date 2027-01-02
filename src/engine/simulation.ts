@@ -444,7 +444,8 @@ export function pushToast(
   state: GameState,
   tone: ToastNotice['tone'],
   title: string,
-  message: string
+  message: string,
+  category?: ToastNotice['category']
 ): ToastNotice[] {
   const notice: ToastNotice = {
     id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -452,6 +453,7 @@ export function pushToast(
     title,
     message,
     timestamp: Date.now(),
+    category,
   };
   return [notice, ...state.toasts].slice(0, 4);
 }
@@ -1636,7 +1638,8 @@ export function dispatchContract(
       ? `${vehicle.driver.name} taking a mandatory rest stop before driving.`
       : needsPickup
       ? `${spec.name} driving ${pickupKm} km deadhead to ${origCity?.name}.`
-      : `${spec.name} loading ${contract.cargo}${depotPct > 0 ? ` · Saved ${depotPct}% at hub depot` : ''}.`
+      : `${spec.name} loading ${contract.cargo}${depotPct > 0 ? ` · Saved ${depotPct}% at hub depot` : ''}.`,
+    'delivery'
   );
   return { state: next };
 }
@@ -1935,7 +1938,8 @@ function dispatchScheduledBusRun(state: GameState, schedule: BusSchedule): GameS
     next,
     'info',
     `Scheduled Bus Departed`,
-    `${CITY_MAP[schedule.originCityId]?.name} → ${CITY_MAP[schedule.destinationCityId]?.name} · ${occupancyPct}% seats${isWeekend ? ' (Weekend surge)' : ''}.`
+    `${CITY_MAP[schedule.originCityId]?.name} → ${CITY_MAP[schedule.destinationCityId]?.name} · ${occupancyPct}% seats${isWeekend ? ' (Weekend surge)' : ''}.`,
+    'delivery'
   );
   return next;
 }
@@ -1993,6 +1997,16 @@ export function resolveBreakdown(state: GameState, choice: 'mechanic' | 'tow'): 
     ...state,
     cashInr: state.cashInr - cost,
     pendingBreakdown: null,
+    inboxMessages: (state.inboxMessages ?? []).map((m) =>
+      !m.resolved && m.tripId === ev.tripId && m.actions?.some((a) => a.id === 'bd_mechanic')
+        ? {
+            ...m,
+            read: true,
+            resolved: true,
+            resolvedLabel: choice === 'mechanic' ? 'Mechanic Dispatched' : 'Recovery Tow Ordered',
+          }
+        : m
+    ),
     activeTrips: state.activeTrips.map((t) =>
       t.id === ev.tripId
         ? {
@@ -2044,7 +2058,7 @@ function finalizeTripDelivery(
           : v
       ),
     };
-    next.toasts = pushToast(next, 'info', 'Returned to Hub', `${spec.name} arrived empty at ${destCity?.name}.`);
+    next.toasts = pushToast(next, 'info', 'Returned to Hub', `${spec.name} arrived empty at ${destCity?.name}.`, 'delivery');
     return { nextState: next, arrivedForBackhaul: false };
   }
 
@@ -2085,7 +2099,8 @@ function finalizeTripDelivery(
       next,
       'success',
       'Cargo Staged in Hub Bay',
-      `${(stagedItem.weightKg / 1000).toFixed(1)}t added to ${destCity.name} cross-dock warehouse. Consolidate 2+ loads for +15–25% profit!`
+      `${(stagedItem.weightKg / 1000).toFixed(1)}t added to ${destCity.name} cross-dock warehouse. Consolidate 2+ loads for +15–25% profit!`,
+      'delivery'
     );
     return { nextState: next, arrivedForBackhaul: false };
   }
@@ -2222,14 +2237,16 @@ function finalizeTripDelivery(
     next,
     !onTime ? 'warning' : 'success',
     !onTime ? 'Delivered Late' : earlyEnough && trip.isExpressSla ? 'Express SLA Bonus!' : trip.isConsolidated ? 'Consolidated Delivery!' : 'Delivery Complete',
-    `${spec.name} arrived at ${destCity?.name} · Settled ${formatMoney(finalSettle, next.currency)}${creditsEarned > 0 ? ` · +${creditsEarned.toFixed(1)} CO₂ credits` : ''}.`
+    `${spec.name} arrived at ${destCity?.name} · Settled ${formatMoney(finalSettle, next.currency)}${creditsEarned > 0 ? ` · +${creditsEarned.toFixed(1)} CO₂ credits` : ''}.`,
+    'delivery'
   );
   if (promoted) {
     next.toasts = pushToast(
       next,
       'success',
       'Driver Promoted!',
-      `${vehicle.driver.name} is now ${newLevel} (burns ${Math.round(getDriverSkillFuelDiscount(newLevel) * 100)}% less fuel).`
+      `${vehicle.driver.name} is now ${newLevel} (burns ${Math.round(getDriverSkillFuelDiscount(newLevel) * 100)}% less fuel).`,
+      'delivery'
     );
   }
 
@@ -2319,13 +2336,7 @@ function finalizeTripDelivery(
 }
 
 export function advanceSimulation(state: GameState, deltaRealSeconds: number): GameState {
-  if (
-    !state.initialized ||
-    state.speed === 0 ||
-    state.pendingBreakdown ||
-    state.pendingBackhaul ||
-    state.pendingMonthlyRecap
-  ) {
+  if (!state.initialized || state.speed === 0) {
     return state;
   }
 
@@ -2582,20 +2593,47 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
         breakdownsThisQuarter: (next.totals.breakdownsThisQuarter ?? 0) + 1,
       };
       const mechCost = Math.round(spec.priceInr * 0.018);
+      const towCost = Math.round(mechCost * 0.45);
+      const cityName = CITY_MAP[trip.originCityId]?.name ?? 'Highway';
+      const title = vehicle.condition < 40 ? 'Tyre & Engine Breakdown' : 'Minor Highway Fault';
+      const desc = `${spec.name} halted along ${trip.highway}. Choose roadside mechanic or tow.`;
       next.pendingBreakdown = {
         id: `bd-${Date.now()}`,
         tripId: trip.id,
         vehicleUid: vehicle.uid,
         vehicleName: spec.name,
-        cityName: CITY_MAP[trip.originCityId]?.name ?? 'Highway',
-        title: vehicle.condition < 40 ? 'Tyre & Engine Breakdown' : 'Minor Highway Fault',
-        description: `${spec.name} halted along ${trip.highway}. Choose roadside mechanic or tow.`,
+        cityName,
+        title,
+        description: desc,
         mechanicCostInr: mechCost,
-        towCostInr: Math.round(mechCost * 0.45),
+        towCostInr: towCost,
         mechanicConditionGain: 18,
         towSlowFactor: 0.72,
         triggeredAtHours: next.simHours,
       };
+      next.inboxMessages = pushInboxMessage(next.inboxMessages ?? [], {
+        type: 'driver_alert',
+        sender: vehicle.driver.name,
+        title: `${title} · ${spec.name}`,
+        body: `${desc} (Near ${cityName})`,
+        createdAtHours: next.simHours,
+        tripId: trip.id,
+        actions: [
+          {
+            id: 'bd_mechanic',
+            label: `Mechanic (${formatMoney(mechCost, next.currency, { compact: true })})`,
+            style: 'primary',
+            costInr: mechCost,
+          },
+          {
+            id: 'bd_tow',
+            label: `Tow (${formatMoney(towCost, next.currency, { compact: true })})`,
+            style: 'secondary',
+            costInr: towCost,
+          },
+        ],
+      });
+      next.toasts = pushToast(next, 'danger', 'Breakdown Alert', `${spec.name} halted near ${cityName}. Check banner or Inbox.`);
       remainingTrips.push({ ...trip, progressKm: newProgress, currentSpeedKmh: speedKmh, breakdownPaused: true, isPendingEvent: true });
       next.vehicles = next.vehicles.map((v) => (v.uid === vehicle.uid ? { ...v, status: 'breakdown' } : v));
       continue;
@@ -2731,8 +2769,8 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
       continue;
     }
 
-    // Manual policy: prompt player once if no modal is already open
-    if (!next.pendingBackhaul && !next.pendingBreakdown) {
+    // Manual policy: store return-trip prompt quietly and send to Freight Office / Inbox (no forced modal)
+    if (!next.pendingBackhaul) {
       const { distanceKm } = calculateTerrainDistanceKm(veh.currentCityId, veh.homeHubId, spec.mode);
       const est = estimateTripCosts({
         vehicle: veh,
@@ -2754,6 +2792,18 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
         candidateContractIds: backhauls.map((c) => c.id),
         createdAtHours: next.simHours,
       };
+      const curName = CITY_MAP[veh.currentCityId]?.name ?? veh.currentCityId;
+      next.inboxMessages = pushInboxMessage(next.inboxMessages ?? [], {
+        type: 'driver_alert',
+        sender: veh.driver.name,
+        title: `Return Load Decision · ${curName}`,
+        body: `${spec.name} finished delivery at ${curName} (${backhauls.length} backhaul options available). Tap to pick a return load or send back empty.`,
+        createdAtHours: next.simHours,
+        actions: [
+          { id: 'open_backhaul', label: 'Choose Return Trip', style: 'primary' },
+          { id: 'dismiss_backhaul', label: 'Keep Parked', style: 'secondary' },
+        ],
+      });
     }
   }
 
@@ -2843,6 +2893,19 @@ export function advanceSimulation(state: GameState, deltaRealSeconds: number): G
       };
       next.pendingMonthlyRecap = recap;
       next.lastRecapMonth = completedMonth;
+      next.inboxMessages = pushInboxMessage(next.inboxMessages ?? [], {
+        type: 'bank_notice',
+        sender: 'Finance Desk',
+        title: `Month ${completedMonth} Recap: ${recap.netProfitInr >= 0 ? '+' : ''}${formatMoney(recap.netProfitInr, next.currency, { compact: true })}`,
+        body: `${recap.headline} Top route: ${recap.topRouteLabel}. Earned +${recap.carbonCreditsEarned.toFixed(1)} carbon credits.`,
+        createdAtHours: next.simHours,
+      });
+      next.toasts = pushToast(
+        next,
+        recap.netProfitInr >= 0 ? 'success' : 'warning',
+        `Month ${completedMonth} Recap`,
+        `Net ${recap.netProfitInr >= 0 ? '+' : ''}${formatMoney(recap.netProfitInr, next.currency, { compact: true })} · Sent to Inbox`
+      );
       next.monthlyTracker = {
         monthIndex: completedMonth + 1,
         revenueInr: 0,

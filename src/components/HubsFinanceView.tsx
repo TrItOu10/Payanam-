@@ -32,6 +32,7 @@ import { exportGameAsJson, exportLedgerAsCsv, parseImportedSave } from '../engin
 import { InternationalPanel } from './InternationalPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TreasuryHedgingPanel } from './StaffAndTreasuryPanels';
+import type { NotificationPrefs } from '../utils/notificationPrefs';
 
 export type HubsSubTab = 'hubs' | 'international' | 'esg' | 'finance' | 'settings';
 
@@ -77,6 +78,8 @@ interface Props {
   onImportSave: (newState: GameState) => void;
   onResetGame: () => void;
   onLocateCity: (cityId: string) => void;
+  notificationPrefs: NotificationPrefs;
+  onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
 }
 
 export function HubsFinanceView({
@@ -98,6 +101,8 @@ export function HubsFinanceView({
   onImportSave,
   onResetGame,
   onLocateCity,
+  notificationPrefs,
+  onUpdateNotificationPrefs,
 }: Props) {
   const subTab = activeSection;
   const [citySearch, setCitySearch] = useState('');
@@ -901,6 +906,68 @@ export function HubsFinanceView({
                   >
                     <span className="font-mono-num">{meta.symbol}</span>
                     <span>{code}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="p-5 rounded-2xl bg-[#111827] border border-slate-800/90 space-y-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-white">Notification Settings</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Keep fast-forwarding smooth — route routine choices to the Freight Office Inbox instead of interrupting pop-ups.
+              </p>
+            </div>
+            <div className="divide-y divide-slate-800/80 border-t border-b border-slate-800/80">
+              {[
+                {
+                  key: 'showToasts' as const,
+                  title: 'Show Toast Notifications',
+                  desc: 'Small auto-dismissing alerts (3s, max 2 stacked) for unlocks, market surges & actions.',
+                },
+                {
+                  key: 'showDeliveryToasts' as const,
+                  title: 'Delivery Completed Toasts',
+                  desc: 'Off by default: mutes routine delivery, payout, return & dispatch pop-ups. All payouts still log in Finance.',
+                },
+                {
+                  key: 'autoPauseCriticalOnly' as const,
+                  title: 'Auto-Pause on Critical Events Only',
+                  desc: 'Pause only for highway breakdowns or negative cash — never for routine deliveries or recaps.',
+                },
+                {
+                  key: 'monthlyRecapModal' as const,
+                  title: 'Monthly Recap Modal',
+                  desc: 'Off by default: shows a small clickable badge and sends the summary to your Inbox instead.',
+                },
+              ].map((item) => {
+                const enabled = notificationPrefs[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    onClick={() =>
+                      onUpdateNotificationPrefs({
+                        ...notificationPrefs,
+                        [item.key]: !enabled,
+                      })
+                    }
+                    className="w-full py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-white">{item.title}</div>
+                      <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{item.desc}</p>
+                    </div>
+                    <span
+                      className={`shrink-0 w-12 h-7 rounded-full p-0.5 transition-colors flex items-center ${
+                        enabled ? 'bg-amber-500 justify-end' : 'bg-slate-700 justify-start'
+                      }`}
+                    >
+                      <span className="w-6 h-6 rounded-full bg-white shadow" />
+                    </span>
                   </button>
                 );
               })}

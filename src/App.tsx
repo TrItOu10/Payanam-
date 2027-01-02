@@ -33,8 +33,11 @@ import {
   upsertBusSchedule,
 } from './engine/simulation';
 import {
+  acceptMegaProject,
   assignVehicleToProject,
   attemptNegotiateContract,
+  buildProjectSpotContract,
+  declineMegaProject,
   fireManager,
   getUnreadInboxCount,
   hireManager,
@@ -66,15 +69,20 @@ import { MarketView } from './components/MarketView';
 import { HubsFinanceView, HubsSubTab } from './components/HubsFinanceView';
 import { StaffView } from './components/StaffView';
 import { DispatchModal } from './components/DispatchModal';
-import { EventModal } from './components/EventModal';
 import { BackhaulModal } from './components/BackhaulModal';
 import { MonthlyRecapModal } from './components/MonthlyRecapModal';
 import { CompanySnapshotModal } from './components/CompanySnapshotModal';
 import { InboxDrawer } from './components/InboxDrawer';
 import { NegotiateModal } from './components/NegotiateModal';
+import { CriticalAlertBanner } from './components/CriticalAlertBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ToastStack } from './components/ToastStack';
 import { triggerHaptic } from './utils/haptics';
+import {
+  NotificationPrefs,
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+} from './utils/notificationPrefs';
 
 const HUB_SECTIONS = new Set<NavTab>(['hubs', 'international', 'esg', 'finance', 'settings']);
 
@@ -89,6 +97,14 @@ export default function App() {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [negotiateContractId, setNegotiateContractId] = useState<string | null>(null);
   const [previewContract, setPreviewContract] = useState<Contract | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
+  const [backhaulModalOpen, setBackhaulModalOpen] = useState(false);
+  const [recapModalOpen, setRecapModalOpen] = useState(false);
+
+  const handleUpdateNotifPrefs = useCallback((next: NotificationPrefs) => {
+    setNotifPrefs(next);
+    saveNotificationPrefs(next);
+  }, []);
 
   const lastSaveRef = useRef<number>(0);
   const prevTripsRef = useRef<number>(state?.totals.tripsCompleted ?? 0);
@@ -132,14 +148,14 @@ export default function App() {
   useEffect(() => {
     if (!state || state.toasts.length === 0) return;
     const timer = window.setInterval(() => {
-      const cutoff = Date.now() - 6200;
+      const cutoff = Date.now() - 3000;
       setState((prev) => {
         if (!prev) return prev;
         const nextToasts = prev.toasts.filter((t) => t.timestamp > cutoff);
         if (nextToasts.length === prev.toasts.length) return prev;
         return { ...prev, toasts: nextToasts };
       });
-    }, 1000);
+    }, 350);
     return () => window.clearInterval(timer);
   }, [state?.toasts.length]);
 
@@ -170,14 +186,21 @@ export default function App() {
     state?.pendingBreakdown,
   ]);
 
+  const shouldPauseForCritical =
+    notifPrefs.autoPauseCriticalOnly &&
+    Boolean(state?.pendingBreakdown || (state && state.cashInr < 0));
+  const shouldPauseForRecapModal =
+    notifPrefs.monthlyRecapModal && Boolean(state?.pendingMonthlyRecap);
+
   useEffect(() => {
     if (
       !isVisible ||
       !state?.initialized ||
       state.speed === 0 ||
-      state.pendingBreakdown ||
-      state.pendingBackhaul ||
-      state.pendingMonthlyRecap
+      shouldPauseForCritical ||
+      shouldPauseForRecapModal ||
+      recapModalOpen ||
+      backhaulModalOpen
     ) {
       return;
     }
@@ -193,9 +216,10 @@ export default function App() {
     isVisible,
     state?.initialized,
     state?.speed,
-    state?.pendingBreakdown,
-    state?.pendingBackhaul,
-    state?.pendingMonthlyRecap,
+    shouldPauseForCritical,
+    shouldPauseForRecapModal,
+    recapModalOpen,
+    backhaulModalOpen,
   ]);
 
   const forceSave = useCallback((next: GameState) => {
@@ -263,12 +287,41 @@ export default function App() {
   }
 
   const dispatchContractObj = dispatchContractId
-    ? state.contracts.find((c) => c.id === dispatchContractId) ?? null
+    ? dispatchContractId.startsWith('mega:')
+      ? (() => {
+          const projId = dispatchContractId.slice(5);
+          const proj = (state.activeProjects ?? []).find((p) => p.id === projId && p.status === 'active');
+          return proj ? buildProjectSpotContract(proj, state) : null;
+        })()
+      : state.contracts.find((c) => c.id === dispatchContractId) ?? null
     : null;
   const negotiateContractObj = negotiateContractId
     ? state.contracts.find((c) => c.id === negotiateContractId) ?? null
     : null;
   const unreadInboxCount = getUnreadInboxCount(state);
+
+  const visibleToasts = notifPrefs.showDeliveryToasts
+    ? state.toasts
+    : state.toasts.filter((t) => {
+        if (t.category === 'delivery') return false;
+        const title = t.title.toLowerCase();
+        if (
+          title.includes('delivery complete') ||
+          title.includes('delivered late') ||
+          title.includes('express sla bonus') ||
+          title.includes('consolidated delivery') ||
+          title.includes('driver promoted') ||
+          title.includes('returned to hub') ||
+          title.includes('cargo staged') ||
+          title.includes('scheduled bus departed') ||
+          title.includes('loading started') ||
+          title.includes('dispatched to pickup') ||
+          title.includes('project vehicle dispatched')
+        ) {
+          return false;
+        }
+        return true;
+      });
 
   return (
     <div className="min-h-screen bg-[#0B111A] text-slate-100 flex">
@@ -402,6 +455,14 @@ export default function App() {
               onTogglePinContract={(contractId) =>
                 setState((prev) => (prev ? forceSave(togglePinnedContract(prev, contractId)) : prev))
               }
+              onAcceptProject={(projectId) => {
+                const res = acceptMegaProject(state, projectId);
+                handleActionResult(res);
+                if (!res.error) triggerHaptic('success');
+              }}
+              onDeclineProject={(projectId) =>
+                setState((prev) => (prev ? forceSave(declineMegaProject(prev, projectId)) : prev))
+              }
               onDispatchProjectVehicle={(projectId, vehicleUid) => {
                 const res = assignVehicleToProject(state, projectId, vehicleUid);
                 handleActionResult(res);
@@ -499,6 +560,8 @@ export default function App() {
                 setSelectedCityId(cityId);
                 setActiveTab('map');
               }}
+              notificationPrefs={notifPrefs}
+              onUpdateNotificationPrefs={handleUpdateNotifPrefs}
             />
           )}
         </main>
@@ -516,7 +579,10 @@ export default function App() {
           contract={dispatchContractObj}
           onClose={() => setDispatchContractId(null)}
           onConfirmDispatch={(contractId, vehicleUid, opts) => {
-            const res = dispatchContract(state, contractId, vehicleUid, opts);
+            const res =
+              dispatchContractObj?.isMegaProject && dispatchContractObj.projectId
+                ? assignVehicleToProject(state, dispatchContractObj.projectId, vehicleUid)
+                : dispatchContract(state, contractId, vehicleUid, opts);
             handleActionResult(res);
             if (!res.error) {
               playDispatchSound();
@@ -547,17 +613,30 @@ export default function App() {
         />
       )}
 
-      {state.pendingBreakdown && (
-        <EventModal
-          event={state.pendingBreakdown}
-          currency={state.currency}
-          onResolve={(choice) =>
-            setState((prev) => (prev ? forceSave(resolveBreakdown(prev, choice)) : prev))
-          }
-        />
-      )}
+      {/* Non-blocking critical emergency banner & minimized monthly recap badge */}
+      <CriticalAlertBanner
+        breakdown={state.pendingBreakdown}
+        isBankruptWarning={state.cashInr < 0}
+        cashInr={state.cashInr}
+        minimizedRecap={
+          state.pendingMonthlyRecap && !notifPrefs.monthlyRecapModal && !recapModalOpen
+            ? state.pendingMonthlyRecap
+            : null
+        }
+        currency={state.currency}
+        onResolveBreakdown={(choice) =>
+          setState((prev) => (prev ? forceSave(resolveBreakdown(prev, choice)) : prev))
+        }
+        onOpenInbox={() => setInboxOpen(true)}
+        onOpenFinance={() => setActiveTab('finance')}
+        onOpenRecap={() => setRecapModalOpen(true)}
+        onDismissRecap={() =>
+          setState((prev) => (prev ? forceSave(dismissMonthlyRecap(prev)) : prev))
+        }
+      />
 
-      {!state.pendingBreakdown && state.pendingBackhaul && (
+      {/* Optional Backhaul Modal — opened strictly on demand from Inbox, never forced */}
+      {backhaulModalOpen && state.pendingBackhaul && (
         <BackhaulModal
           state={state}
           prompt={state.pendingBackhaul}
@@ -568,25 +647,30 @@ export default function App() {
             if (!res.error) {
               playDispatchSound();
               triggerHaptic('light');
+              setBackhaulModalOpen(false);
             }
           }}
-          onReturnEmpty={(vehicleUid, homeHubId) =>
-            handleActionResult(startReturnEmpty(state, vehicleUid, homeHubId))
-          }
-          onKeepParked={() =>
-            setState((prev) => (prev ? forceSave(dismissBackhaulPrompt(prev)) : prev))
-          }
+          onReturnEmpty={(vehicleUid, homeHubId) => {
+            handleActionResult(startReturnEmpty(state, vehicleUid, homeHubId));
+            setBackhaulModalOpen(false);
+          }}
+          onKeepParked={() => {
+            setState((prev) => (prev ? forceSave(dismissBackhaulPrompt(prev)) : prev));
+            setBackhaulModalOpen(false);
+          }}
         />
       )}
 
-      {!state.pendingBreakdown && state.pendingMonthlyRecap && (
+      {/* Monthly Recap Modal — only auto-opens if player enabled it in Settings, or when tapped from badge */}
+      {state.pendingMonthlyRecap && (notifPrefs.monthlyRecapModal || recapModalOpen) && (
         <MonthlyRecapModal
           recap={state.pendingMonthlyRecap}
           currency={state.currency}
           companyName={state.companyName}
-          onClose={() =>
-            setState((prev) => (prev ? forceSave(dismissMonthlyRecap(prev)) : prev))
-          }
+          onClose={() => {
+            setRecapModalOpen(false);
+            setState((prev) => (prev ? forceSave(dismissMonthlyRecap(prev)) : prev));
+          }}
         />
       )}
 
@@ -602,6 +686,17 @@ export default function App() {
         onMarkRead={(id) => setState((prev) => (prev ? forceSave(markInboxRead(prev, id)) : prev))}
         onAction={(msgId, actId) => {
           const res = resolveInboxAction(state, msgId, actId);
+          if (res.breakdownChoice) {
+            setState((prev) => (prev ? forceSave(resolveBreakdown(prev, res.breakdownChoice!)) : prev));
+            triggerHaptic('light');
+            return;
+          }
+          if (res.openBackhaul) {
+            setState(forceSave(res.state));
+            setInboxOpen(false);
+            setBackhaulModalOpen(true);
+            return;
+          }
           handleActionResult(res);
           if (!res.error && res.acceptedContractId) {
             triggerHaptic('success');
@@ -626,14 +721,26 @@ export default function App() {
 
       <OfflineIndicator />
 
-      <ToastStack
-        toasts={state.toasts}
-        onDismiss={(id) =>
-          setState((prev) =>
-            prev ? { ...prev, toasts: prev.toasts.filter((t) => t.id !== id) } : prev
-          )
-        }
-      />
+      {notifPrefs.showToasts && (
+        <ToastStack
+          toasts={visibleToasts}
+          onDismiss={(id) =>
+            setState((prev) =>
+              prev ? { ...prev, toasts: prev.toasts.filter((t) => t.id !== id) } : prev
+            )
+          }
+          onTapToast={(t) => {
+            const hay = `${t.title} ${t.message}`.toLowerCase();
+            if (hay.includes('inbox') || hay.includes('breakdown') || hay.includes('recap') || hay.includes('offer')) {
+              setInboxOpen(true);
+            } else if (hay.includes('hub') || hay.includes('park') || hay.includes('fleet')) {
+              setActiveTab('fleet');
+            } else if (hay.includes('contract') || hay.includes('market') || hay.includes('tender')) {
+              setActiveTab('market');
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

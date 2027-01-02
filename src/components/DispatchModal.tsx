@@ -12,6 +12,7 @@ import {
   getDepotFuelDiscountPct,
   getDriverSkillFuelDiscount,
 } from '../engine/simulation';
+import { canVehicleRunProject } from '../engine/lateGame';
 import { formatDurationHours, formatMoney } from '../utils/format';
 
 interface Props {
@@ -41,17 +42,34 @@ export function DispatchModal({
   const origHub = state.hubs.find((h) => h.cityId === contract.originCityId);
   const destHub = state.hubs.find((h) => h.cityId === contract.destinationCityId);
   const destDemand = getCityOutboundDemand(state, contract.destinationCityId);
-  const canCrossDockStage = Boolean(destHub && destHub.level >= 2 && contract.kind === 'freight');
+  const megaProject = contract.isMegaProject && contract.projectId
+    ? (state.activeProjects ?? []).find((p) => p.id === contract.projectId && p.status === 'active') ?? null
+    : null;
+  const megaRemainingTonnes = megaProject
+    ? Number(Math.max(0, megaProject.totalTonnes - megaProject.deliveredTonnes - megaProject.inTransitTonnes).toFixed(2))
+    : 0;
+  const canCrossDockStage = Boolean(!megaProject && destHub && destHub.level >= 2 && contract.kind === 'freight');
   const depotPct = origHub ? getDepotFuelDiscountPct(origHub.level) : 0;
-  const eWayBillFeeInr = contract.eWayBillFeeInr ?? 0;
+  const eWayBillFeeInr = megaProject ? 0 : (contract.eWayBillFeeInr ?? 0);
   const loadingHours = getBaseTurnaroundHours(contract.mode) * getTurnaroundMultiplier(origHub?.level ?? 0);
   const advanceAmt = Math.round(contract.payoutInr * 0.25);
 
   const vehicleRows = state.vehicles
     .map((v) => {
-      const check = canVehicleTakeContract(v, contract, state.hubs);
+      const spec = VEHICLE_MAP[v.catalogId];
+      const check = megaProject
+        ? (() => {
+            const pCheck = canVehicleRunProject(v, megaProject);
+            return {
+              ok: pCheck.ok && megaRemainingTonnes > 0,
+              reason: megaRemainingTonnes <= 0 ? 'All remaining tonnage already in transit.' : pCheck.reason,
+              pickupDistanceKm: 0,
+            };
+          })()
+        : canVehicleTakeContract(v, contract, state.hubs);
       const activeTrip = state.activeTrips.find((t) => t.id === v.activeTripId);
       const headingToOrigin =
+        !megaProject &&
         v.status !== 'idle' &&
         v.status !== 'breakdown' &&
         !v.queuedContractId &&
@@ -81,26 +99,30 @@ export function DispatchModal({
         worldEvents: state.worldEvents,
         isInternational: contract.isInternational,
       });
-      const customsInr = contract.customsFeeInr ?? cargoEst.customsFeeInr ?? 0;
-      const spec = VEHICLE_MAP[v.catalogId];
+      const customsInr = megaProject ? cargoEst.customsFeeInr : (contract.customsFeeInr ?? cargoEst.customsFeeInr ?? 0);
       const skillDisc = getDriverSkillFuelDiscount(v.driver.skillLevel);
       const rawFuelInr = cargoEst.fuelCostInr + (pickupEst?.fuelCostInr ?? 0);
-      const totalFuelInr = Math.round(rawFuelInr * (1 - depotPct / 100) * (1 - skillDisc));
+      const totalFuelInr = megaProject
+        ? rawFuelInr
+        : Math.round(rawFuelInr * (1 - depotPct / 100) * (1 - skillDisc));
       const totalTollInr = cargoEst.tollCostInr + (pickupEst?.tollCostInr ?? 0);
       const totalUpfrontInr = totalFuelInr + totalTollInr + customsInr + eWayBillFeeInr;
-      const cashNeededAfterAdvance = Math.max(0, totalUpfrontInr - (takeAdvance ? advanceAmt : 0));
+      const cashNeededAfterAdvance = Math.max(0, totalUpfrontInr - (!megaProject && takeAdvance ? advanceAmt : 0));
       const totalEtaHours = cargoEst.etaHours + (pickupEst?.etaHours ?? 0) + loadingHours;
+      const vehPayoutInr = megaProject && spec
+        ? Math.round(Math.min(megaRemainingTonnes, Math.max(0.5, spec.capacityKg / 1000)) * megaProject.perTripRateInrPerTonne)
+        : contract.payoutInr;
       const esgPreviewBonus =
-        contract.isEsgEligible && (spec?.isEv || spec?.fuelType === 'electric_rail' || spec?.mode === 'sea')
+        !megaProject && contract.isEsgEligible && (spec?.isEv || spec?.fuelType === 'electric_rail' || spec?.mode === 'sea')
           ? Math.round(contract.payoutInr * ((contract.esgBonusPct ?? 12) / 100))
           : 0;
-      const netInr = contract.payoutInr + esgPreviewBonus - totalUpfrontInr;
+      const netInr = vehPayoutInr + esgPreviewBonus - totalUpfrontInr;
 
       const canRelocateHere =
         !check.ok &&
         v.status === 'idle' &&
         v.currentCityId !== contract.originCityId &&
-        Boolean(check.reason?.toLowerCase().includes('relocate'));
+        Boolean(check.reason?.toLowerCase().includes('relocate') || check.reason?.toLowerCase().includes('closer'));
       const relocateEst = canRelocateHere
         ? estimateRelocationCost(state, v, contract.originCityId)
         : null;
@@ -239,23 +261,35 @@ export function DispatchModal({
             )}
           </div>
 
-          {/* 25% Contract Advance Option */}
-          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#0B111A] border border-slate-800 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={takeAdvance}
-              onChange={(e) => setTakeAdvance(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-amber-500 rounded cursor-pointer"
-            />
-            <div className="text-xs min-w-0">
-              <div className="font-medium text-white">
-                Request 25% Contract Advance ({formatMoney(advanceAmt, state.currency, { compact: true })})
+          {/* 25% Contract Advance Option (spot contracts only) */}
+          {!megaProject && (
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#0B111A] border border-slate-800 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={takeAdvance}
+                onChange={(e) => setTakeAdvance(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-amber-500 rounded cursor-pointer"
+              />
+              <div className="text-xs min-w-0">
+                <div className="font-medium text-white">
+                  Request 25% Contract Advance ({formatMoney(advanceAmt, state.currency, { compact: true })})
+                </div>
+                <p className="text-slate-400 mt-0.5">
+                  Credits working capital upfront to help cover fuel, tolls, and customs. Deducted from final payout on delivery.
+                </p>
               </div>
-              <p className="text-slate-400 mt-0.5">
-                Credits working capital upfront to help cover fuel, tolls, and customs. Deducted from final payout on delivery.
+            </label>
+          )}
+          {megaProject && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-0.5">
+              <div className="font-semibold text-amber-300">
+                Mega Project Load · {megaRemainingTonnes}t / {megaProject.totalTonnes}t remaining
+              </div>
+              <p className="text-[11px] text-amber-100/80">
+                Bonus +{formatMoney(megaProject.completionBonusInr, state.currency, { compact: true })} on completion. Fine -{formatMoney(megaProject.penaltyInr, state.currency, { compact: true })} if missed.
               </p>
             </div>
-          </label>
+          )}
 
           {/* Optional Cross-Dock Staging toggle */}
           {canCrossDockStage && (

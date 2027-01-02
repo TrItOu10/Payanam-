@@ -186,7 +186,20 @@ export function migrateGameState(rawInput: unknown): GameState | null {
       quarterStartDay: typeof parsed.quarterStartDay === 'number' ? parsed.quarterStartDay : 1,
       managers: Array.isArray(parsed.managers) ? parsed.managers : [],
       inboxMessages: Array.isArray(parsed.inboxMessages) ? parsed.inboxMessages.slice(0, 25) : [],
-      activeProjects: Array.isArray(parsed.activeProjects) ? parsed.activeProjects : [],
+      activeProjects: Array.isArray(parsed.activeProjects)
+        ? parsed.activeProjects.map((p) => {
+            if (
+              p.status === 'active' &&
+              (p.deliveredTonnes ?? 0) === 0 &&
+              (p.inTransitTonnes ?? 0) === 0 &&
+              (!Array.isArray(p.assignedVehicleUids) || p.assignedVehicleUids.length === 0) &&
+              p.acceptedAtHours == null
+            ) {
+              return { ...p, status: 'available' as const };
+            }
+            return p;
+          })
+        : [],
       activeHedges: {
         fuel: Array.isArray(parsed.activeHedges?.fuel) ? parsed.activeHedges.fuel : [],
         forex: Array.isArray(parsed.activeHedges?.forex) ? parsed.activeHedges.forex : [],

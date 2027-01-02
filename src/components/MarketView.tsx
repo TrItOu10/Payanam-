@@ -4,7 +4,7 @@ import { ALL_REGION_ORDER, CITY_MAP } from '../data/cities';
 import { CATEGORY_META_MAP, VEHICLE_MAP, isCategoryUnlocked } from '../data/vehicles';
 import { Contract, GameState, RegionName, TransportMode } from '../types/game';
 import { calculateNetWorthInr, canVehicleTakeContract } from '../engine/simulation';
-import { isNegotiableContract } from '../engine/lateGame';
+import { buildProjectSpotContract, canVehicleRunProject, isNegotiableContract } from '../engine/lateGame';
 import { MegaProjectsPanel } from './MegaProjectsPanel';
 import { formatDurationHours, formatMoney } from '../utils/format';
 
@@ -17,6 +17,8 @@ interface Props {
   onPreviewRoute: (contract: Contract) => void;
   onOpenNegotiate: (contractId: string) => void;
   onTogglePinContract: (contractId: string) => void;
+  onAcceptProject: (projectId: string) => void;
+  onDeclineProject: (projectId: string) => void;
   onDispatchProjectVehicle: (projectId: string, vehicleUid: string) => void;
 }
 
@@ -30,6 +32,7 @@ type FilterMode =
   | 'flatbed'
   | 'express'
   | 'international'
+  | 'mega'
   | 'hub'
   | 'surge'
   | 'backhaul';
@@ -44,6 +47,8 @@ export function MarketView({
   onPreviewRoute,
   onOpenNegotiate,
   onTogglePinContract,
+  onAcceptProject,
+  onDeclineProject,
   onDispatchProjectVehicle,
 }: Props) {
   const [boardTab, setBoardTab] = useState<'contracts' | 'projects'>('contracts');
@@ -66,23 +71,57 @@ export function MarketView({
     }
   }, [initialCityFilter]);
 
-  const isEligible = (c: Contract) => state.vehicles.some((v) => canVehicleTakeContract(v, c, state.hubs).ok);
-  const canQueueFor = (c: Contract) =>
-    state.vehicles.some((v) => {
+  const projectSpotContracts = useMemo(() => {
+    return (state.activeProjects ?? [])
+      .map((p) => buildProjectSpotContract(p, state))
+      .filter((c): c is Contract => c !== null);
+  }, [state.activeProjects, state.vehicles, state.hubs, state.simHours]);
+
+  const allSpotContracts = useMemo(
+    () => [...projectSpotContracts, ...state.contracts],
+    [projectSpotContracts, state.contracts]
+  );
+
+  const checkEligibility = (c: Contract) => {
+    if (c.isMegaProject && c.projectId) {
+      const proj = (state.activeProjects ?? []).find((p) => p.id === c.projectId && p.status === 'active');
+      if (!proj) return [] as { ok: boolean; pickupDistanceKm: number }[];
+      return state.vehicles
+        .map((v) => {
+          const r = canVehicleRunProject(v, proj);
+          return { ok: r.ok, pickupDistanceKm: 0 };
+        })
+        .filter((r) => r.ok);
+    }
+    return state.vehicles.map((v) => canVehicleTakeContract(v, c, state.hubs)).filter((r) => r.ok);
+  };
+
+  const isEligible = (c: Contract) => checkEligibility(c).length > 0;
+  const canQueueFor = (c: Contract) => {
+    if (c.isMegaProject) return false;
+    return state.vehicles.some((v) => {
       if (v.status === 'idle' || v.status === 'breakdown' || v.queuedContractId) return false;
       const trip = state.activeTrips.find((t) => t.id === v.activeTripId);
       const destId = trip?.cargoDestinationCityId ?? trip?.destinationCityId;
       return destId === c.originCityId && canVehicleTakeContract(v, c, state.hubs, true).ok;
     });
+  };
 
   const pinnedSet = useMemo(() => new Set(state.pinnedContractIds ?? []), [state.pinnedContractIds]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return state.contracts
+    return allSpotContracts
       .filter((c) => {
-        if (modeFilter !== 'all' && c.mode !== modeFilter) return false;
+        if (modeFilter !== 'all') {
+          if (c.isMegaProject && c.projectAllowedModes) {
+            if (!c.projectAllowedModes.includes(modeFilter)) return false;
+          } else if (c.mode !== modeFilter) {
+            return false;
+          }
+        }
         if (filter === 'ready' && !isEligible(c) && !canQueueFor(c)) return false;
+        if (filter === 'mega' && !c.isMegaProject) return false;
         if (filter === 'international' && !c.isInternational) return false;
         if (filter === 'express' && !c.isExpressSla && c.cargoType !== 'express') return false;
         if (filter === 'freight' && c.kind !== 'freight') return false;
@@ -97,7 +136,7 @@ export function MarketView({
         const d = CITY_MAP[c.destinationCityId];
         if (regionFilter !== 'All' && o?.region !== regionFilter && d?.region !== regionFilter) return false;
         if (q) {
-          const hay = `${o?.name} ${d?.name} ${o?.state} ${d?.state} ${o?.country} ${d?.country} ${c.cargo} ${c.title} ${c.highway} ${c.mode} ${c.cargoType ?? ''}`.toLowerCase();
+          const hay = `${o?.name} ${d?.name} ${o?.state} ${d?.state} ${o?.country} ${d?.country} ${c.cargo} ${c.title} ${c.highway} ${c.mode} ${c.cargoType ?? ''} ${c.isMegaProject ? 'mega project' : ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -111,14 +150,18 @@ export function MarketView({
         if (filter === 'all' && ae !== be) return be - ae;
         if (sortMode === 'rate') return b.payoutInr / b.distanceKm - a.payoutInr / a.distanceKm;
         if (sortMode === 'distance') return a.distanceKm - b.distanceKm;
-        if (sortMode === 'urgent') return (b.isExpressSla || b.isUrgent ? 1 : 0) - (a.isExpressSla || a.isUrgent ? 1 : 0) || b.payoutInr - a.payoutInr;
-        return b.surgeMultiplier - a.surgeMultiplier || b.payoutInr - a.payoutInr;
+        if (sortMode === 'urgent') return (b.isExpressSla || b.isUrgent || b.isMegaProject ? 1 : 0) - (a.isExpressSla || a.isUrgent || a.isMegaProject ? 1 : 0) || b.payoutInr - a.payoutInr;
+        return (b.isMegaProject ? 1 : 0) - (a.isMegaProject ? 1 : 0) || b.surgeMultiplier - a.surgeMultiplier || b.payoutInr - a.payoutInr;
       });
-  }, [state.contracts, state.vehicles, state.hubs, state.activeTrips, modeFilter, filter, regionFilter, sortMode, search, pinnedSet]);
+  }, [allSpotContracts, state.vehicles, state.hubs, state.activeTrips, state.activeProjects, modeFilter, filter, regionFilter, sortMode, search, pinnedSet]);
+
+  const activeMegaCount = (state.activeProjects ?? []).filter((p) => p.status === 'active').length;
+  const openMegaCount = (state.activeProjects ?? []).filter((p) => p.status === 'available').length;
 
   const filters: { id: FilterMode; label: string }[] = [
-    { id: 'all', label: `All (${state.contracts.length})` },
+    { id: 'all', label: `All (${allSpotContracts.length})` },
     { id: 'ready', label: 'Ready Here' },
+    ...(projectSpotContracts.length > 0 ? [{ id: 'mega' as FilterMode, label: `Accepted Projects (${projectSpotContracts.length})` }] : []),
     { id: 'freight', label: 'Freight' },
     { id: 'passenger', label: 'Passenger' },
     { id: 'cold_chain', label: 'Cold Chain' },
@@ -171,7 +214,7 @@ export function MarketView({
                 boardTab === 'contracts' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Spot Loads ({state.contracts.length})
+              Spot Loads ({allSpotContracts.length})
             </button>
             <button
               type="button"
@@ -181,7 +224,7 @@ export function MarketView({
               }`}
             >
               <Briefcase className="w-3.5 h-3.5" />
-              Mega Projects ({(state.activeProjects ?? []).filter((p) => p.status === 'active').length})
+              Mega Projects ({activeMegaCount}{openMegaCount > 0 ? `+${openMegaCount}` : ''})
             </button>
           </div>
           {boardTab === 'contracts' && (
@@ -198,7 +241,12 @@ export function MarketView({
       </div>
 
       {boardTab === 'projects' ? (
-        <MegaProjectsPanel state={state} onDispatchProjectVehicle={onDispatchProjectVehicle} />
+        <MegaProjectsPanel
+          state={state}
+          onAcceptProject={onAcceptProject}
+          onDeclineProject={onDeclineProject}
+          onDispatchProjectVehicle={onDispatchProjectVehicle}
+        />
       ) : (
         <>
 
@@ -321,18 +369,17 @@ export function MarketView({
           {filtered.map((c) => {
             const orig = CITY_MAP[c.originCityId];
             const dest = CITY_MAP[c.destinationCityId];
-            const eligibleChecks = state.vehicles
-              .map((v) => canVehicleTakeContract(v, c, state.hubs))
-              .filter((r) => r.ok);
+            const eligibleChecks = checkEligibility(c);
             const hasMatch = eligibleChecks.length > 0;
             const queueReady = !hasMatch && canQueueFor(c);
             const minPickupKm = hasMatch ? Math.min(...eligibleChecks.map((r) => r.pickupDistanceKm)) : 0;
             const estNet = getEstMargin(c);
             const ratePerKm = c.payoutInr / Math.max(1, c.distanceKm);
-            const reqText =
-              c.kind === 'passenger'
-                ? `${c.requiredCapacityPax} pax bus`
-                : `${c.requiredCategory.toUpperCase()} · ${(c.requiredCapacityKg / 1000).toFixed(c.requiredCapacityKg >= 10000 ? 0 : c.requiredCapacityKg < 1000 ? 2 : 1)}t`;
+            const reqText = c.isMegaProject
+              ? `${(c.projectAllowedModes ?? [c.mode]).join('/').toUpperCase()} freight · ${c.projectRemainingTonnes ?? 0}t/${c.projectTotalTonnes ?? 0}t left`
+              : c.kind === 'passenger'
+              ? `${c.requiredCapacityPax} pax bus`
+              : `${c.requiredCategory.toUpperCase()} · ${(c.requiredCapacityKg / 1000).toFixed(c.requiredCapacityKg >= 10000 ? 0 : c.requiredCapacityKg < 1000 ? 2 : 1)}t`;
 
             const modeColor =
               c.mode === 'air'
@@ -419,6 +466,11 @@ export function MarketView({
                         · {c.surgeMultiplier.toFixed(2)}× Surge
                       </span>
                     )}
+                    {c.isMegaProject && (
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        Mega Project
+                      </span>
+                    )}
                     {c.negotiated && <span className="text-xs text-emerald-400 font-semibold">· Negotiated</span>}
                     {c.isDirectOffer && <span className="text-xs text-amber-300 font-semibold">· Direct Offer</span>}
                     {c.hubBonusApplied && <span className="text-xs text-amber-400">· Hub Bonus</span>}
@@ -441,7 +493,9 @@ export function MarketView({
                       {formatMoney(c.payoutInr, state.currency)}
                     </div>
                     <div className="text-xs font-mono-num text-emerald-400">
-                      Est. net {formatMoney(estNet, state.currency, { compact: true })}
+                      {c.isMegaProject && c.projectCompletionBonusInr
+                        ? `+${formatMoney(c.projectCompletionBonusInr, state.currency, { compact: true })} bonus`
+                        : `Est. net ${formatMoney(estNet, state.currency, { compact: true })}`}
                     </div>
                   </div>
                   <button
