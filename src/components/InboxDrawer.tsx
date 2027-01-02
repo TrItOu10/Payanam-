@@ -169,20 +169,6 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = ({
               {!msg.read && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
               D{clk.day} {String(clk.hour).padStart(2, '0')}:00
             </span>
-            {!msg.read && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onMarkRead(msg.id);
-                }}
-                title="Mark as read"
-                aria-label="Mark as read"
-                className="h-6 w-6 rounded-md bg-slate-800/90 hover:bg-slate-700 text-slate-400 hover:text-emerald-300 flex items-center justify-center cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
@@ -227,6 +213,22 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = ({
                 {act.label}
               </button>
             ))}
+          </div>
+        )}
+
+        {!msg.read && (
+          <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex justify-end">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkRead(msg.id);
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/40 text-xs font-semibold text-slate-200 hover:text-emerald-300 transition cursor-pointer"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Mark as read
+            </button>
           </div>
         )}
       </div>
@@ -289,8 +291,9 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = ({
               <button
                 type="button"
                 onClick={onMarkAllRead}
-                className="min-h-[38px] text-[11px] font-semibold text-amber-400 hover:text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-400 hover:text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 transition cursor-pointer"
               >
+                <Check className="h-3.5 w-3.5" />
                 Mark all read
               </button>
             )}
