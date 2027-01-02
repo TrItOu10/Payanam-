@@ -220,6 +220,14 @@ export interface Contract {
   specialtyBonusPct?: number;
   routeStops?: string[];
   seatOccupancyPct?: number;
+  seatCapacity?: number;
+  seatsFilled?: number;
+  ticketPricePerSeatInr?: number;
+  terminalType?: string;
+  handlingFeeInr?: number;
+  routeDemandLevel?: 'Low' | 'Medium' | 'High' | 'Surge';
+  routeDemandMultiplier?: number;
+  routeDemandReason?: string;
   isMegaProject?: boolean;
   projectId?: string;
   projectRemainingTonnes?: number;
@@ -283,6 +291,12 @@ export interface ActiveTrip {
   routeStops?: string[];
   currentStopIndex?: number;
   seatOccupancyPct?: number;
+  seatCapacity?: number;
+  seatsFilled?: number;
+  ticketPricePerSeatInr?: number;
+  intermediateFaresEarnedInr?: number;
+  routeDemandLevel?: 'Low' | 'Medium' | 'High' | 'Surge';
+  routeDemandMultiplier?: number;
   isScheduledBus?: boolean;
   scheduleId?: string;
   relocateToHomeHubId?: string;
@@ -614,6 +628,13 @@ export interface RoutePreviewData {
   estFeesInr: number;
   estEtaHours: number;
   estNetProfitInr: number;
+  routeDemandLevel?: 'Low' | 'Medium' | 'High' | 'Surge';
+  routeDemandMultiplier?: number;
+  routeDemandReason?: string;
+  terminalOriginLabel?: string;
+  terminalDestLabel?: string;
+  handlingFeeInr?: number;
+  volumetricWeightKg?: number;
 }
 
 export interface BusSchedule {

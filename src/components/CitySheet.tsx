@@ -10,6 +10,12 @@ import {
   getHubUpgradeCostInr,
   getHubWarehouseCapacityKg,
 } from '../engine/simulation';
+import {
+  getCityTerminalBadges,
+  getRouteDemand,
+  getRouteDemandBadgeClass,
+  getShortTerminalLabel,
+} from '../engine/routeDemand';
 import { formatDurationHours, formatMoney } from '../utils/format';
 
 interface Props {
@@ -49,12 +55,6 @@ export function CitySheet({
   const intlUnlockedForBuy = !isIntl || intlProgress >= INTL_HUB_MIN_DELIVERIES;
   const hubTotalCost = isIntl ? Math.round(city.hubCostInr * 1.2) : city.hubCostInr;
 
-  const infraList = [
-    city.crossBorderRailLink ? 'Cross-Border Rail' : (city.railHub || city.hasRailHub) && 'Rail Hub',
-    city.isDeepwaterPort ? 'Deepwater Port' : city.isPort && 'Sea Port',
-    city.isInternationalAirport ? `Intl Airport${city.airportCode ? ` (${city.airportCode})` : ''}` : city.hasAirport && 'Cargo Airport',
-  ].filter(Boolean) as string[];
-
   return (
     <div className="fixed inset-x-0 bottom-nav-safe z-40 max-h-[68vh] lg:static lg:max-h-none lg:w-88 xl:w-96 bg-[#111827] border-t lg:border-t-0 lg:border-l border-slate-800 rounded-t-2xl lg:rounded-none flex flex-col shadow-2xl lg:shadow-none">
       {/* Mobile grab handle */}
@@ -88,12 +88,19 @@ export function CitySheet({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
-        <div className="space-y-1.5">
-          <div className="text-xs text-slate-400">Key Freight &amp; Infrastructure</div>
+        <div className="space-y-2">
+          <div className="text-xs text-slate-400">Terminals &amp; Key Freight</div>
+          <div className="flex flex-wrap gap-1.5">
+            {getCityTerminalBadges(city).map((b) => (
+              <span
+                key={b.label}
+                className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${b.colorClass}`}
+              >
+                {b.label}
+              </span>
+            ))}
+          </div>
           <div className="text-sm text-slate-200">{city.industries.join(' · ')}</div>
-          {infraList.length > 0 && (
-            <div className="text-xs font-medium text-cyan-400">{infraList.join(' · ')}</div>
-          )}
           {(city.coastal || city.ghat || city.mountainCorridor || city.isIsland) && (
             <div className="text-xs text-sky-400">
               {[
@@ -300,17 +307,32 @@ export function CitySheet({
             </p>
           ) : (
             <div className="divide-y divide-slate-800/80 border-t border-b border-slate-800/80">
-              {outboundContracts.slice(0, 6).map((c) => (
+              {outboundContracts.slice(0, 6).map((c) => {
+                const demand = getRouteDemand({
+                  originCityId: c.originCityId,
+                  destCityId: c.destinationCityId,
+                  mode: c.mode,
+                  kind: c.kind,
+                  simHours: state.simHours,
+                  worldEvents: state.worldEvents,
+                  activeTrips: state.activeTrips,
+                  hubs: state.hubs,
+                });
+                const dLevel = c.routeDemandLevel ?? demand.level;
+                const dMult = c.routeDemandMultiplier ?? demand.multiplier;
+                return (
                 <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="text-xs font-medium text-slate-200 truncate">
                       → {CITY_MAP[c.destinationCityId]?.name} · {c.cargo}
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono-num">
-                      {c.distanceKm} km · {c.mode.toUpperCase()}
-                      {c.isExpressSla ? ' · Express SLA' : ''}
-                      {c.isInternational ? ' · INTL' : ''}
-                      {c.isBackhaul ? ' · Backhaul' : ''}
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 font-mono-num">
+                      <span>
+                        {c.distanceKm} km · {c.kind === 'passenger' ? 'BUS' : c.mode.toUpperCase()} ({c.terminalType ?? getShortTerminalLabel(c.mode, c.kind)})
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-sans font-semibold ${getRouteDemandBadgeClass(dLevel)}`}>
+                        {dLevel} {dMult.toFixed(1)}×
+                      </span>
                     </div>
                   </div>
                   <button
@@ -322,7 +344,8 @@ export function CitySheet({
                     <ArrowUpRight className="w-3 h-3" />
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

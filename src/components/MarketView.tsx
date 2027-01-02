@@ -6,6 +6,12 @@ import { Contract, GameState, RegionName, TransportMode } from '../types/game';
 import { calculateNetWorthInr, canVehicleTakeContract } from '../engine/simulation';
 import { buildProjectSpotContract, canVehicleRunProject, isNegotiableContract } from '../engine/lateGame';
 import { MegaProjectsPanel } from './MegaProjectsPanel';
+import {
+  getBusSeatMetrics,
+  getRouteDemand,
+  getRouteDemandBadgeClass,
+  getShortTerminalLabel,
+} from '../engine/routeDemand';
 import { formatDurationHours, formatMoney } from '../utils/format';
 
 interface Props {
@@ -391,6 +397,29 @@ export function MarketView({
                 : 'text-slate-400';
 
             const isPinned = pinnedSet.has(c.id);
+            const liveDemand = getRouteDemand({
+              originCityId: c.originCityId,
+              destCityId: c.destinationCityId,
+              mode: c.mode,
+              kind: c.kind,
+              simHours: state.simHours,
+              worldEvents: state.worldEvents,
+              activeTrips: state.activeTrips,
+              hubs: state.hubs,
+            });
+            const demandLevel = c.routeDemandLevel ?? liveDemand.level;
+            const demandMult = c.routeDemandMultiplier ?? liveDemand.multiplier;
+            const terminalLabel = c.terminalType ?? getShortTerminalLabel(c.mode, c.kind);
+            const busInfo =
+              c.kind === 'passenger'
+                ? getBusSeatMetrics({
+                    seatCapacity: c.seatCapacity ?? c.requiredCapacityPax ?? 40,
+                    occupancyPct: c.seatOccupancyPct ?? 72,
+                    payoutInr: c.payoutInr,
+                    distanceKm: c.distanceKm,
+                    demandMultiplier: demandMult,
+                  })
+                : null;
             const specialtyBadge =
               c.cargoType === 'cold_chain'
                 ? 'Cold Chain'
@@ -401,6 +430,16 @@ export function MarketView({
                 : c.cargoType === 'express'
                 ? 'Express Parcel'
                 : null;
+            const modeBadgeClass =
+              c.mode === 'air'
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                : c.mode === 'sea'
+                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                : c.mode === 'rail'
+                ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                : c.kind === 'passenger'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                : 'bg-amber-500/12 text-amber-300 border-amber-500/30';
 
             return (
               <div
@@ -409,8 +448,8 @@ export function MarketView({
                   isPinned ? 'bg-amber-500/[0.04]' : ''
                 }`}
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm sm:text-base font-medium text-white">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:text-base font-medium text-white">
                     <button
                       type="button"
                       onClick={() => onTogglePinContract(c.id)}
@@ -439,6 +478,15 @@ export function MarketView({
                     >
                       {dest?.name}
                     </button>
+                    <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${modeBadgeClass}`}>
+                      {c.kind === 'passenger' ? 'BUS' : c.mode.toUpperCase()} · {terminalLabel}
+                    </span>
+                    <span
+                      title={c.routeDemandReason ?? liveDemand.reason}
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border font-mono-num ${getRouteDemandBadgeClass(demandLevel)}`}
+                    >
+                      {demandLevel} Demand · {demandMult.toFixed(1)}×
+                    </span>
                     {c.isInternational && (
                       <span className="text-xs text-sky-400 flex items-center gap-0.5">
                         <Globe className="w-3 h-3" /> INTL
@@ -450,9 +498,9 @@ export function MarketView({
                         {c.specialtyBonusPct ? ` (+${c.specialtyBonusPct}%)` : ''}
                       </span>
                     )}
-                    {c.kind === 'passenger' && c.seatOccupancyPct != null && (
+                    {busInfo && (
                       <span className="text-xs font-mono-num text-emerald-400">
-                        · {c.seatOccupancyPct}% seats
+                        · {busInfo.seatsFilled}/{busInfo.seatCapacity} seats ({formatMoney(c.ticketPricePerSeatInr ?? busInfo.ticketPricePerSeatInr, state.currency)}/seat)
                       </span>
                     )}
                     {c.isExpressSla && (
@@ -476,12 +524,17 @@ export function MarketView({
                     {c.hubBonusApplied && <span className="text-xs text-amber-400">· Hub Bonus</span>}
                   </div>
                   <div className="text-xs text-slate-400">
-                    <span className={`font-medium ${modeColor}`}>{c.mode.toUpperCase()}</span>
+                    <span className={`font-medium ${modeColor}`}>{c.cargo}</span>
                     {' · '}
                     {c.title} · {c.highway}
                   </div>
                   <div className="text-xs font-mono-num text-slate-500">
-                    {c.distanceKm} km · {reqText} · {formatMoney(ratePerKm, state.currency)}/km · SLA {formatDurationHours(c.deadlineHours)}
+                    {c.distanceKm} km · {reqText}
+                    {c.mode === 'air' && c.volumetricWeightKg
+                      ? ` (Vol. ${(c.volumetricWeightKg / 1000).toFixed(1)}t)`
+                      : ''}{' '}
+                    · {formatMoney(ratePerKm, state.currency)}/km · SLA {formatDurationHours(c.deadlineHours)}
+                    {c.handlingFeeInr ? ` · Handling ${formatMoney(c.handlingFeeInr, state.currency, { compact: true })}` : ''}
                     {hasMatch && minPickupKm > 0 ? ` · Pickup +${minPickupKm} km` : ''}
                     {c.customsFeeInr ? ` · Customs ${formatMoney(c.customsFeeInr, state.currency, { compact: true })}` : ''}
                   </div>

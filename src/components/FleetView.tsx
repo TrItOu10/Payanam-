@@ -429,21 +429,28 @@ export function FleetView({
 
                         {/* Bus Daily Timetable Summary */}
                         {busSchedule && (
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-300 pt-1.5 border-t border-slate-800/60">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <CalendarClock className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">
-                                {busSchedule.enabled ? 'Daily' : 'Paused'} {String(busSchedule.departureHour).padStart(2, '0')}:00 ·{' '}
-                                {CITY_MAP[busSchedule.originCityId]?.name}
-                                {busSchedule.stopCityId ? ` → ${CITY_MAP[busSchedule.stopCityId]?.name}` : ''} →{' '}
-                                {CITY_MAP[busSchedule.destinationCityId]?.name}
-                              </span>
+                          <div className="flex flex-col gap-0.5 text-[11px] text-emerald-300 pt-1.5 border-t border-slate-800/60">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {busSchedule.enabled ? 'Daily' : 'Paused'} {String(busSchedule.departureHour).padStart(2, '0')}:00 ·{' '}
+                                  {CITY_MAP[busSchedule.originCityId]?.name}
+                                  {busSchedule.stopCityId ? ` → ${CITY_MAP[busSchedule.stopCityId]?.name}` : ''} →{' '}
+                                  {CITY_MAP[busSchedule.destinationCityId]?.name}
+                                </span>
+                              </div>
+                              {busSchedule.lastOccupancyPct != null && (
+                                <span className="font-mono-num text-emerald-400 shrink-0">
+                                  {Math.max(1, Math.round((spec.capacityPax * busSchedule.lastOccupancyPct) / 100))}/{spec.capacityPax} seats
+                                </span>
+                              )}
                             </div>
-                            {busSchedule.lastOccupancyPct != null && (
-                              <span className="font-mono-num text-slate-400 shrink-0">
-                                {busSchedule.lastOccupancyPct}% occ
-                              </span>
-                            )}
+                            <div className="text-[10px] text-slate-500 pl-5 font-mono-num">
+                              ~21m boarding turnaround
+                              {busSchedule.stopCityId ? ' · Intermediate hub fares paid en route' : ''}
+                              {busSchedule.lastRevenueInr ? ` · Last run ${formatMoney(busSchedule.lastRevenueInr, state.currency, { compact: true })}` : ''}
+                            </div>
                           </div>
                         )}
 

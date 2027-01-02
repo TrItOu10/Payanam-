@@ -22,6 +22,7 @@ import {
   VehicleSpecialty,
 } from '../types/game';
 import { CATEGORY_META_MAP, VEHICLE_MAP } from './vehicles';
+import { getBusSeatMetrics, getRouteDemand, getShortTerminalLabel } from '../engine/routeDemand';
 
 export interface MilestoneDef {
   id: string;
@@ -121,21 +122,26 @@ const LOCAL_CARGO_BY_CATEGORY: Record<VehicleCategory, CargoTemplate[]> = {
     { cargo: 'Passengers', title: 'Corporate Route Shuttle', cargoType: 'passenger' },
   ],
   rail: [
+    { cargo: 'Thermal Coal', title: 'Bulk Coal Freight Rake', cargoType: 'rail' },
+    { cargo: 'Bulk Cement', title: 'Clinker & Cement Rake', cargoType: 'rail' },
+    { cargo: 'Steel Coils', title: 'Broad-Gauge Steel Rake', cargoType: 'rail' },
+    { cargo: 'Food Grains', title: 'FCI Food Grains Rake', cargoType: 'rail' },
+    { cargo: 'Fertilizers', title: 'Urea & Fertilizer Rake', cargoType: 'rail' },
     { cargo: 'CONCOR Containers', title: 'DFC Container Rake', cargoType: 'rail' },
-    { cargo: 'Rail Parcels', title: 'Overnight VP Parcel Express', cargoType: 'rail' },
-    { cargo: 'Steel & Coal', title: 'Broad-Gauge Bulk Rake', cargoType: 'rail' },
     { cargo: 'Automobiles', title: 'NMG Car-Carrier Rake', cargoType: 'rail' },
   ],
   sea: [
     { cargo: 'Coastal Containers', title: 'Feeder TEU Liner Load', cargoType: 'sea' },
     { cargo: 'Iron Ore & Coal', title: 'Bulk Marine Shipment', cargoType: 'sea' },
+    { cargo: 'Bulk Cement', title: 'Coastal Bulk Carrier', cargoType: 'sea' },
     { cargo: 'Ro-Ro Trailers', title: 'Inter-Port Ro-Ro Ferry', cargoType: 'sea' },
     { cargo: 'Export Containers', title: 'Deepsea Container String', cargoType: 'sea' },
   ],
   air: [
     { cargo: 'Urgent Pharma', title: 'Cold-Chain Airlift', cargoType: 'air' },
-    { cargo: 'High-Value Tech', title: 'Semiconductor Air Cargo', cargoType: 'air' },
-    { cargo: 'Express Courier', title: 'Overnight Air Mail', cargoType: 'air' },
+    { cargo: 'Electronics', title: 'Semiconductor Air Cargo', cargoType: 'air' },
+    { cargo: 'Express Documents', title: 'Priority Air Courier Docs', cargoType: 'air' },
+    { cargo: 'E-Commerce Express', title: 'Overnight Express Air Parcel', cargoType: 'air' },
     { cargo: 'Perishables', title: 'Fresh Export Airfreight', cargoType: 'air' },
   ],
 };
@@ -210,18 +216,18 @@ export function computeContractEconomics(params: {
     lcv: 70,
     heavy: 148,
     bus: 122,
-    rail: 410,
-    sea: 580,
-    air: 860,
+    rail: 430,
+    sea: 610,
+    air: 920,
   };
   const baseFlagfall: Record<VehicleCategory, number> = {
     mini: 2800,
     lcv: 5800,
     heavy: 14500,
     bus: 8800,
-    rail: 68000,
-    sea: 135000,
-    air: 210000,
+    rail: 74000,
+    sea: 145000,
+    air: 225000,
   };
 
   let base = baseFlagfall[category] + distanceKm * perKmMap[category];
@@ -271,11 +277,20 @@ export function computeContractEconomics(params: {
     heavy: 64,
     bus: 70,
     rail: 74,
-    sea: 38,
-    air: 720,
+    sea: 36,
+    air: 740,
   };
   const travelH = distanceKm / avgSpeed[category];
-  const loadingBuffer = category === 'air' ? 2.5 : category === 'sea' ? 8 : category === 'rail' ? 5 : 3.0;
+  const loadingBuffer =
+    category === 'air'
+      ? 2.0
+      : category === 'sea'
+      ? 10.0
+      : category === 'rail'
+      ? 6.5
+      : category === 'bus'
+      ? 1.5
+      : 3.0;
   const deadlineHours = Math.max(
     3,
     Math.round((travelH * (isExpressSla ? 1.18 : isUrgent ? 1.28 : 1.65) + loadingBuffer) * 10) / 10
@@ -397,11 +412,11 @@ export function generateContract(params: {
   } else {
     const eligibleOrigins =
       mode === 'rail'
-        ? INDIAN_CITIES.filter((c) => c.railHub)
+        ? INDIAN_CITIES.filter((c) => Boolean(c.railHub || c.hasRailHub || c.crossBorderRailLink))
         : mode === 'sea'
-        ? INDIAN_CITIES.filter((c) => c.isPort)
+        ? INDIAN_CITIES.filter((c) => Boolean(c.isPort || c.isDeepwaterPort))
         : mode === 'air'
-        ? INDIAN_CITIES.filter((c) => c.hasAirport)
+        ? INDIAN_CITIES.filter((c) => Boolean(c.hasAirport || c.isInternationalAirport))
         : INDIAN_CITIES.filter((c) => !c.isIsland);
 
     if (!origId) {
@@ -419,7 +434,7 @@ export function generateContract(params: {
       }
     }
 
-    const originCity = CITY_MAP[origId] ?? INDIAN_CITIES[0];
+    const originCity = CITY_MAP[origId] ?? eligibleOrigins[0] ?? INDIAN_CITIES[0];
     if (!destId) {
       const maxKm = isGuaranteedLocal
         ? 140
@@ -446,6 +461,9 @@ export function generateContract(params: {
         pool = eligibleOrigins.filter(
           (c) => c.id !== originCity.id && !getModeAvailabilityError(originCity.id, c.id, mode)
         );
+      }
+      if (pool.length === 0) {
+        pool = eligibleOrigins.filter((c) => c.id !== originCity.id);
       }
       if (pool.length === 0) pool = INDIAN_CITIES.filter((c) => c.id !== originCity.id && !c.isIsland);
       destId = pick(pool).id;
@@ -488,10 +506,21 @@ export function generateContract(params: {
     isInternational,
   });
 
-  // Apply specialty payout premium for cold-chain/tanker/flatbed and weekend passenger demand
+  // Apply specialty payout premium for cold-chain/tanker/flatbed and dynamic route demand
   const specialtyMult = cargoChoice.specialtyBonusPct ? 1 + cargoChoice.specialtyBonusPct / 100 : 1;
   const weekendBusMult = kind === 'passenger' && isWeekend ? 1.16 : 1;
-  const adjustedPayoutInr = Math.round((econ.payoutInr * specialtyMult * weekendBusMult) / 50) * 50;
+  const routeDemand = getRouteDemand({
+    originCityId: finalOrig,
+    destCityId: finalDest,
+    mode,
+    kind,
+    simHours,
+    worldEvents,
+    hubs,
+  });
+  // Only apply route demand multiplier to non-truck-freight modes so existing Road/Truck contracts stay untouched
+  const isTruckFreight = mode === 'road' && kind === 'freight';
+  const demandPriceMult = isTruckFreight ? 1 : routeDemand.multiplier;
 
   const requiredCapacityKg =
     kind === 'passenger'
@@ -507,17 +536,50 @@ export function generateContract(params: {
       : category === 'rail'
       ? isInternational
         ? 380000
-        : Math.round(randBetween(110000, 360000) / 10000) * 10000
+        : Math.round(randBetween(140000, 420000) / 10000) * 10000
       : category === 'sea'
       ? isInternational
         ? 4500000
-        : Math.round(randBetween(450000, 1800000) / 50000) * 50000
+        : Math.round(randBetween(600000, 2200000) / 50000) * 50000
       : isInternational
       ? 42000
-      : Math.round(randBetween(6000, 22000) / 1000) * 1000;
+      : Math.round(randBetween(4000, 18000) / 1000) * 1000;
 
-  const volumetricWeightKg = mode === 'air' ? Math.round(requiredCapacityKg * randBetween(0.95, 1.18)) : undefined;
+  // Air cargo volumetric/urgent weight pricing
+  const volumetricWeightKg =
+    mode === 'air' ? Math.round(requiredCapacityKg * randBetween(1.05, 1.38)) : undefined;
+  const volumetricMult =
+    mode === 'air' && volumetricWeightKg && requiredCapacityKg > 0
+      ? Math.min(1.45, Math.max(1.0, volumetricWeightKg / requiredCapacityKg))
+      : 1;
+
+  const handlingFeeInr =
+    mode === 'air'
+      ? isInternational
+        ? 95000
+        : 48000
+      : mode === 'sea'
+      ? isInternational
+        ? 85000
+        : 36000
+      : mode === 'rail'
+      ? 18000
+      : undefined;
+
+  const adjustedPayoutInr =
+    Math.round((econ.payoutInr * specialtyMult * weekendBusMult * demandPriceMult * volumetricMult) / 50) * 50;
+
   const requiredCapacityPax = kind === 'passenger' ? pick([17, 26, 36, 40, 44]) : 0;
+  const busMetrics =
+    kind === 'passenger'
+      ? getBusSeatMetrics({
+          seatCapacity: requiredCapacityPax,
+          occupancyPct: seatOccupancyPct ?? 72,
+          payoutInr: adjustedPayoutInr,
+          distanceKm,
+          demandMultiplier: routeDemand.multiplier,
+        })
+      : null;
 
   const isInterstate =
     Boolean(originObj && destObj && originObj.state !== destObj.state && !isInternational);
@@ -552,16 +614,17 @@ export function generateContract(params: {
     payoutInr: adjustedPayoutInr,
     customsFeeInr: econ.customsFeeInr,
     eWayBillFeeInr,
+    handlingFeeInr,
     surgeMultiplier: econ.surgeMultiplier > 1 ? econ.surgeMultiplier : weekendBusMult > 1 ? 1.16 : 1,
     surgeLabel: econ.surgeLabel ?? (weekendBusMult > 1 ? 'Weekend Travel Surge' : undefined),
     hubBonusApplied: econ.hubBonusApplied,
     createdAtHours: simHours,
     expiresAtHours: simHours + 48,
     deadlineHours: econ.deadlineHours,
-    isUrgent,
-    isExpressSla,
-    slaEarlyBonusPct: econ.slaEarlyBonusPct,
-    slaLatePenaltyPct: econ.slaLatePenaltyPct,
+    isUrgent: isUrgent || mode === 'air',
+    isExpressSla: mode === 'air' ? true : isExpressSla,
+    slaEarlyBonusPct: econ.slaEarlyBonusPct ?? (mode === 'air' ? 28 : undefined),
+    slaLatePenaltyPct: econ.slaLatePenaltyPct ?? (mode === 'air' ? 22 : undefined),
     isBackhaul,
     isInternational,
     isGuaranteedLocal,
@@ -570,7 +633,14 @@ export function generateContract(params: {
     cargoType: cargoChoice.cargoType,
     requiredSpecialty: cargoChoice.requiredSpecialty,
     specialtyBonusPct: cargoChoice.specialtyBonusPct,
-    seatOccupancyPct,
+    seatOccupancyPct: busMetrics ? busMetrics.occupancyPct : seatOccupancyPct,
+    seatCapacity: busMetrics?.seatCapacity,
+    seatsFilled: busMetrics?.seatsFilled,
+    ticketPricePerSeatInr: busMetrics?.ticketPricePerSeatInr,
+    terminalType: getShortTerminalLabel(mode, kind),
+    routeDemandLevel: routeDemand.level,
+    routeDemandMultiplier: routeDemand.multiplier,
+    routeDemandReason: routeDemand.reason,
   };
 }
 
@@ -610,6 +680,102 @@ export function ensureGuaranteedLocalContracts(params: {
     );
   }
   return [...added, ...contracts];
+}
+
+export function ensureBalancedModeContracts(params: {
+  contracts: Contract[];
+  simHours: number;
+  hubs: Hub[];
+  vehicles: OwnedVehicle[];
+  worldEvents: DynamicWorldEvent[];
+  reputation: number;
+  international?: InternationalState;
+  railUnlocked?: boolean;
+  seaUnlocked?: boolean;
+  airUnlocked?: boolean;
+}): Contract[] {
+  const {
+    contracts,
+    simHours,
+    hubs,
+    vehicles,
+    worldEvents,
+    reputation,
+    international,
+    railUnlocked,
+    seaUnlocked,
+    airUnlocked,
+  } = params;
+
+  const added: Contract[] = [];
+  const hasOwnedRail = vehicles.some((v) => VEHICLE_MAP[v.catalogId]?.mode === 'rail');
+  const hasOwnedSea = vehicles.some((v) => VEHICLE_MAP[v.catalogId]?.mode === 'sea');
+  const hasOwnedAir = vehicles.some((v) => VEHICLE_MAP[v.catalogId]?.mode === 'air');
+
+  // Always keep at least 2 passenger bus contracts visible
+  const busCount = contracts.filter((c) => c.kind === 'passenger').length;
+  for (let i = busCount; i < 2; i++) {
+    added.push(
+      generateContract({ simHours, hubs, vehicles, worldEvents, reputation, international, forcedCategory: 'bus' })
+    );
+  }
+
+  // Guaranteed bulk Rail commodities when Rail is unlocked or owned (prioritize owned rail hubs when 2+)
+  if (railUnlocked || hasOwnedRail || international?.unlockedModes.rail) {
+    const railCount = contracts.filter((c) => c.mode === 'rail').length;
+    const ownedRailHubs = hubs.filter((h) => {
+      const c = CITY_MAP[h.cityId];
+      return Boolean(c && (c.railHub || c.hasRailHub || c.crossBorderRailLink));
+    });
+    const targetRail = ownedRailHubs.length >= 2 ? 3 : 2;
+    for (let i = railCount; i < targetRail; i++) {
+      let forcedOriginCityId: string | undefined;
+      let forcedDestCityId: string | undefined;
+      if (ownedRailHubs.length >= 2) {
+        const a = ownedRailHubs[i % ownedRailHubs.length].cityId;
+        const b = ownedRailHubs[(i + 1) % ownedRailHubs.length].cityId;
+        if (a !== b && !getModeAvailabilityError(a, b, 'rail')) {
+          forcedOriginCityId = a;
+          forcedDestCityId = b;
+        }
+      }
+      added.push(
+        generateContract({
+          simHours,
+          hubs,
+          vehicles,
+          worldEvents,
+          reputation,
+          international,
+          forcedCategory: 'rail',
+          forcedOriginCityId,
+          forcedDestCityId,
+        })
+      );
+    }
+  }
+
+  // Guaranteed Sea contracts between valid ports when Sea is unlocked or owned
+  if (seaUnlocked || hasOwnedSea || international?.unlockedModes.sea) {
+    const seaCount = contracts.filter((c) => c.mode === 'sea').length;
+    for (let i = seaCount; i < 2; i++) {
+      added.push(
+        generateContract({ simHours, hubs, vehicles, worldEvents, reputation, international, forcedCategory: 'sea' })
+      );
+    }
+  }
+
+  // Guaranteed Air contracts between valid airports when Air is unlocked or owned
+  if (airUnlocked || hasOwnedAir || international?.unlockedModes.air) {
+    const airCount = contracts.filter((c) => c.mode === 'air').length;
+    for (let i = airCount; i < 2; i++) {
+      added.push(
+        generateContract({ simHours, hubs, vehicles, worldEvents, reputation, international, forcedCategory: 'air' })
+      );
+    }
+  }
+
+  return added.length > 0 ? [...added, ...contracts] : contracts;
 }
 
 export function generateBackhaulContractsForVehicle(params: {
@@ -785,11 +951,11 @@ export function estimateTripCosts(params: {
   if (spec.mode === 'road') {
     tollRate = spec.category === 'heavy' ? 4.4 : spec.category === 'bus' ? 3.1 : spec.category === 'lcv' ? 2.1 : 0.7;
   } else if (spec.mode === 'rail') {
-    tollRate = 6.5;
+    tollRate = 5.2;
   } else if (spec.mode === 'sea') {
-    tollRate = 12.0;
+    tollRate = 8.5;
   } else {
-    tollRate = 18.0;
+    tollRate = 22.0;
   }
   const handling = spec.handlingFeeInr ?? 0;
   const tollCostInr = Math.round(distanceKm * tollRate + handling);

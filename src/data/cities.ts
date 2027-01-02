@@ -33,6 +33,7 @@ const DEEPWATER_PORTS = new Set([
   'tuticorin',
   'mangaluru',
   'vasco',
+  'vizhinjam',
 ]);
 const BORDER_RAIL_HUBS = new Set([
   'siliguri',
@@ -136,6 +137,20 @@ export const INTERNATIONAL_CITIES: City[] = [
 
   // Africa
   { id: 'durban', name: 'Durban', country: 'South Africa', state: 'South Africa', stateOrRegion: 'Southern Africa', region: 'Africa', tier: 2, lat: -29.8587, lon: 31.0218, industries: ['Minerals', 'Auto Parts', 'Indian Ocean Port'], demandScore: 81, hubCostInr: 31000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasAirport: true, isInternationalAirport: true, airportCode: 'DUR' },
+  { id: 'mombasa', name: 'Mombasa', country: 'Kenya', state: 'Kenya', stateOrRegion: 'East Africa', region: 'Africa', tier: 2, lat: -4.0435, lon: 39.6682, industries: ['Tea & Coffee', 'East Africa Port', 'Containers'], demandScore: 80, hubCostInr: 26000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasAirport: true, isInternationalAirport: true, airportCode: 'MBA' },
+
+  // Expanded Middle East, South/SE Asia, Europe & Americas Hubs
+  { id: 'riyadh', name: 'Riyadh', country: 'Saudi Arabia', state: 'Saudi Arabia', stateOrRegion: 'Middle East', region: 'Middle East', tier: 1, lat: 24.7136, lon: 46.6753, industries: ['Air Cargo', 'Infra Materials', 'Consumer Tech'], demandScore: 90, hubCostInr: 36000000, isInternational: true, hasAirport: true, isInternationalAirport: true, airportCode: 'RUH' },
+  { id: 'salalah', name: 'Salalah', country: 'Oman', state: 'Oman', stateOrRegion: 'Middle East', region: 'Middle East', tier: 2, lat: 17.0151, lon: 54.0924, industries: ['Transshipment Port', 'Petrochem', 'Arabian Sea'], demandScore: 84, hubCostInr: 28000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true },
+  { id: 'jeddah', name: 'Jeddah', country: 'Saudi Arabia', state: 'Saudi Arabia', stateOrRegion: 'Middle East', region: 'Middle East', tier: 2, lat: 21.4858, lon: 39.1925, industries: ['Red Sea Port', 'FMCG', 'Air Freight'], demandScore: 87, hubCostInr: 33000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasAirport: true, isInternationalAirport: true, airportCode: 'JED' },
+  { id: 'chattogram', name: 'Chattogram', country: 'Bangladesh', state: 'Bangladesh', stateOrRegion: 'South Asia', region: 'Asia-Pacific', tier: 2, lat: 22.3569, lon: 91.7832, industries: ['Bay of Bengal Port', 'Apparel', 'Containers'], demandScore: 82, hubCostInr: 22000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasRailHub: true, railHub: true, crossBorderRailLink: true },
+  { id: 'kathmandu', name: 'Kathmandu', country: 'Nepal', state: 'Nepal', stateOrRegion: 'South Asia', region: 'Asia-Pacific', tier: 2, lat: 27.7172, lon: 85.3240, industries: ['Air Express', 'Tourism', 'Highland Cargo'], demandScore: 76, hubCostInr: 20000000, isInternational: true, mountainCorridor: true, hasAirport: true, isInternationalAirport: true, airportCode: 'KTM' },
+  { id: 'jakarta', name: 'Jakarta (Tanjung Priok)', country: 'Indonesia', state: 'Indonesia', stateOrRegion: 'Southeast Asia', region: 'Asia-Pacific', tier: 1, lat: -6.2088, lon: 106.8456, industries: ['Palm Oil', 'Archipelago Port', 'Electronics'], demandScore: 91, hubCostInr: 35000000, isInternational: true, coastal: true, isIsland: true, isPort: true, isDeepwaterPort: true, hasAirport: true, isInternationalAirport: true, airportCode: 'CGK' },
+  { id: 'ho_chi_minh', name: 'Ho Chi Minh City', country: 'Vietnam', state: 'Vietnam', stateOrRegion: 'Southeast Asia', region: 'Asia-Pacific', tier: 1, lat: 10.8231, lon: 106.6297, industries: ['Electronics Mfg', 'Apparel', 'Container Port'], demandScore: 92, hubCostInr: 33000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasAirport: true, isInternationalAirport: true, airportCode: 'SGN' },
+  { id: 'marseille', name: 'Marseille', country: 'France', state: 'France', stateOrRegion: 'Europe', region: 'Europe', tier: 2, lat: 43.2965, lon: 5.3698, industries: ['Med Deepwater Port', 'Petrochem', 'Intermodal'], demandScore: 85, hubCostInr: 40000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true, hasRailHub: true, railHub: true },
+  { id: 'milan', name: 'Milan (Malpensa)', country: 'Italy', state: 'Italy', stateOrRegion: 'Europe', region: 'Europe', tier: 1, lat: 45.4642, lon: 9.1900, industries: ['Fashion & Retail', 'Machinery', 'Air Cargo'], demandScore: 91, hubCostInr: 44000000, isInternational: true, hasRailHub: true, railHub: true, hasAirport: true, isInternationalAirport: true, airportCode: 'MXP' },
+  { id: 'savannah', name: 'Savannah', country: 'USA', state: 'USA', stateOrRegion: 'North America', region: 'Americas', tier: 2, lat: 32.0809, lon: -81.0912, industries: ['US East Coast Port', 'Containers', 'Auto'], demandScore: 88, hubCostInr: 46000000, isInternational: true, coastal: true, isPort: true, isDeepwaterPort: true },
+  { id: 'sao_paulo', name: 'São Paulo (GRU)', country: 'Brazil', state: 'Brazil', stateOrRegion: 'South America', region: 'Americas', tier: 1, lat: -23.5505, lon: -46.6333, industries: ['Pharma', 'Auto Parts', 'LatAm Air Hub'], demandScore: 89, hubCostInr: 42000000, isInternational: true, hasAirport: true, isInternationalAirport: true, airportCode: 'GRU' },
 ];
 
 export const CITIES: City[] = [...INDIAN_CITIES, ...INTERNATIONAL_CITIES];
@@ -197,9 +212,9 @@ export function getSeaLaneWaypoints(fromCityId: string, toCityId: string): [numb
   const isEuropePort = (c: City) => c.region === 'Europe';
   const isGulfPort = (c: City) => c.region === 'Middle East';
   const isEastAsiaPort = (c: City) =>
-    ['singapore', 'port_klang', 'bangkok', 'hong_kong', 'shanghai', 'busan', 'tokyo', 'sydney'].includes(c.id);
+    ['singapore', 'port_klang', 'bangkok', 'hong_kong', 'shanghai', 'busan', 'tokyo', 'sydney', 'jakarta', 'ho_chi_minh'].includes(c.id);
   const isAmericasPort = (c: City) => c.region === 'Americas';
-  const isSouthAfrica = (c: City) => c.id === 'durban';
+  const isSouthAfrica = (c: City) => c.id === 'durban' || c.id === 'mombasa';
 
   const pts: [number, number][] = [[a.lat, a.lon]];
 
@@ -263,8 +278,8 @@ export function getSeaLaneWaypoints(fromCityId: string, toCityId: string): [numb
       ...(isWestCoastIndia(forward ? a : b) ? [[5.9, 79.5] as [number, number]] : []),
       [6.2, 95.8], // Andaman entry
       [2.6, 101.0], // Malacca Strait
-      ...(target.id === 'hong_kong' || target.id === 'shanghai' || target.id === 'busan' || target.id === 'tokyo'
-        ? [[12.5, 112.5] as [number, number], [22.5, 118.2] as [number, number]]
+      ...(target.id === 'hong_kong' || target.id === 'shanghai' || target.id === 'busan' || target.id === 'tokyo' || target.id === 'ho_chi_minh'
+        ? [[12.5, 112.5] as [number, number], ...(target.id !== 'ho_chi_minh' ? [[22.5, 118.2] as [number, number]] : [])]
         : []),
       ...(target.id === 'sydney'
         ? [[-6.0, 105.5] as [number, number], [-24.0, 110.5] as [number, number], [-38.5, 140.0] as [number, number]]

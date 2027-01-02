@@ -2,6 +2,7 @@ import React from 'react';
 import { Clock, Fuel, MapPin, Receipt, Route, TrendingUp, X } from 'lucide-react';
 import { CITY_MAP } from '../data/cities';
 import { CurrencyCode, RoutePreviewData } from '../types/game';
+import { getRouteDemandBadgeClass } from '../engine/routeDemand';
 import { formatMoney } from '../utils/format';
 
 interface RoutePreviewOverlayProps {
@@ -22,20 +23,40 @@ export const RoutePreviewOverlay: React.FC<RoutePreviewOverlayProps> = ({
   const profitPositive = preview.estNetProfitInr >= 0;
 
   return (
-    <div className="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 sm:bottom-4 sm:w-[340px] z-30 rounded-2xl bg-[#0F172A]/95 border border-amber-500/45 shadow-2xl backdrop-blur-md p-3.5">
+    <div className="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 sm:bottom-4 sm:w-[356px] z-30 rounded-2xl bg-[#0F172A]/95 border border-amber-500/45 shadow-2xl backdrop-blur-md p-3.5">
       <div className="flex items-start justify-between gap-2 mb-2.5">
-        <div>
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400">
-            <Route className="h-3.5 w-3.5" />
-            Route Preview · {preview.mode.toUpperCase()}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400">
+            <Route className="h-3.5 w-3.5 shrink-0" />
+            <span>Route Preview · {preview.mode.toUpperCase()}</span>
+            {preview.routeDemandLevel && (
+              <span
+                className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold tracking-normal normal-case ${getRouteDemandBadgeClass(preview.routeDemandLevel)}`}
+              >
+                {preview.routeDemandLevel} Demand · {(preview.routeDemandMultiplier ?? 1).toFixed(1)}×
+              </span>
+            )}
           </div>
           <div className="text-sm font-bold text-slate-100 flex items-center gap-1.5 mt-0.5">
             <MapPin className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-            <span>{orig?.name ?? 'Origin'}</span>
+            <span className="truncate">{orig?.name ?? 'Origin'}</span>
             <span className="text-slate-500">→</span>
-            <span>{dest?.name ?? 'Destination'}</span>
+            <span className="truncate">{dest?.name ?? 'Destination'}</span>
           </div>
-          <div className="text-[11px] text-slate-400">{preview.highway}</div>
+          <div className="text-[11px] text-slate-400 truncate">
+            {preview.terminalOriginLabel && preview.terminalDestLabel
+              ? `${preview.terminalOriginLabel} → ${preview.terminalDestLabel} · `
+              : ''}
+            {preview.highway}
+          </div>
+          {preview.routeDemandReason && (
+            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+              {preview.routeDemandReason}
+              {preview.volumetricWeightKg
+                ? ` · Vol. ${(preview.volumetricWeightKg / 1000).toFixed(1)}t`
+                : ''}
+            </div>
+          )}
         </div>
         <button
           onClick={onClose}
@@ -72,7 +93,7 @@ export const RoutePreviewOverlay: React.FC<RoutePreviewOverlayProps> = ({
         <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
           <div className="text-slate-400 flex items-center gap-1">
             <Receipt className="h-3 w-3 text-rose-400" />
-            Tolls / Fees
+            {preview.handlingFeeInr ? 'Tolls & Handling' : 'Tolls / Fees'}
           </div>
           <div className="font-mono-num font-bold text-slate-200">
             {formatMoney(preview.estFeesInr, currency, { compact: true })}

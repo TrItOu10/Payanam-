@@ -3,6 +3,7 @@ import {
   calculateTerrainDistanceKm,
   getCorridorHighway,
 } from '../data/cities';
+import { getRouteDemand, getTerminalLabel } from './routeDemand';
 import { estimateTripCosts, generateContract } from '../data/contracts';
 import { VEHICLE_CATALOG, VEHICLE_MAP } from '../data/vehicles';
 import {
@@ -39,11 +40,11 @@ export const MANAGER_CATALOG: ManagerMeta[] = [
   {
     role: 'hr',
     title: 'HR & Driver Manager',
-    subtitle: 'Fatigue monitoring & relief swaps',
+    subtitle: 'Proactive fatigue & relief rotation',
     monthlySalaryInr: 120000,
     bullets: [
-      'Auto-swaps fatigued drivers (>78%) for relief crew at L2+ hubs.',
-      'Triggers mandatory rest stops before fatigue exceeds 85%.',
+      'Auto-swaps drivers (≥72% fatigue) for fresh relief crew at L2+ hubs.',
+      'Triggers smart rest before departure so trips never stall at 85%.',
       'Reduces fatigue-linked highway breakdowns across the fleet.',
     ],
   },
@@ -61,12 +62,12 @@ export const MANAGER_CATALOG: ManagerMeta[] = [
   {
     role: 'dispatch',
     title: 'Dispatch Coordinator',
-    subtitle: 'Automated outbound matching',
+    subtitle: 'Smart autonomous fleet routing',
     monthlySalaryInr: 210000,
     bullets: [
-      'Auto-assigns idle hub vehicles to profitable outbound spot contracts.',
-      'Also dispatches eligible vehicles to accepted Mega Projects before deadline.',
-      'Strictly honors Return Policy, hub proximity, EV charge & condition.',
+      'Ranks spot loads by net profit/hr, specialty bonus, ESG perks & hub demand.',
+      'Skips negative-margin & late-risk SLA orders automatically.',
+      'Prioritizes accepted Mega Projects by urgency, handles backhauls & repositions stranded idle trucks.',
     ],
   },
 ];
@@ -582,6 +583,26 @@ export function computeRoutePreview(state: GameState, contract: Contract): Route
   const estFeesInr =
     est.tollCostInr + (contract.customsFeeInr ?? 0) + (contract.eWayBillFeeInr ?? 0);
   const estNetProfitInr = Math.round(contract.payoutInr - est.fuelCostInr - estFeesInr);
+  const demand = getRouteDemand({
+    originCityId: contract.originCityId,
+    destCityId: contract.destinationCityId,
+    mode: contract.mode,
+    kind: contract.kind,
+    simHours: state.simHours,
+    worldEvents: state.worldEvents,
+    activeTrips: state.activeTrips,
+    hubs: state.hubs,
+  });
+  const baseTurnaround =
+    contract.kind === 'passenger'
+      ? 0.35
+      : spec.mode === 'air'
+      ? 0.85
+      : spec.mode === 'sea'
+      ? 4.5
+      : spec.mode === 'rail'
+      ? 2.6
+      : 0.65;
 
   return {
     contractId: contract.id,
@@ -593,8 +614,15 @@ export function computeRoutePreview(state: GameState, contract: Contract): Route
     highway: contract.highway || getCorridorHighway(contract.originCityId, contract.destinationCityId, contract.mode),
     estFuelInr: est.fuelCostInr,
     estFeesInr,
-    estEtaHours: Number((est.etaHours + (spec.mode === 'air' ? 0.9 : spec.mode === 'sea' ? 2.8 : spec.mode === 'rail' ? 1.6 : 0.65)).toFixed(1)),
+    estEtaHours: Number((est.etaHours + baseTurnaround).toFixed(1)),
     estNetProfitInr,
+    routeDemandLevel: contract.routeDemandLevel ?? demand.level,
+    routeDemandMultiplier: contract.routeDemandMultiplier ?? demand.multiplier,
+    routeDemandReason: contract.routeDemandReason ?? demand.reason,
+    terminalOriginLabel: getTerminalLabel(CITY_MAP[contract.originCityId], contract.mode, contract.kind),
+    terminalDestLabel: getTerminalLabel(CITY_MAP[contract.destinationCityId], contract.mode, contract.kind),
+    handlingFeeInr: contract.handlingFeeInr ?? spec.handlingFeeInr,
+    volumetricWeightKg: contract.volumetricWeightKg,
   };
 }
 
@@ -1143,6 +1171,7 @@ export function runLateGameTick(
     serviceVehicle: (s: GameState, uid: string) => { state: GameState; error?: string };
     dispatchContract: (s: GameState, contractId: string, uid: string) => { state: GameState; error?: string };
     canVehicleTakeContract: (v: OwnedVehicle, c: Contract, hubs: GameState['hubs']) => { ok: boolean };
+    relocateVehicle?: (s: GameState, uid: string, destCityId: string) => { state: GameState; error?: string };
   }
 ): GameState {
   let next: GameState = state;
@@ -1266,20 +1295,21 @@ export function runLateGameTick(
     }
   }
 
-  // Manager 1: HR Manager — swap fatigued drivers at L2+ hubs & enforce rest
+  // Manager 1: HR Manager — proactively swap fatigued drivers at L2+ hubs & enforce smart rest
   const hrIdx = managers.findIndex((m) => m.role === 'hr' && m.hired && m.enabled);
   if (hrIdx >= 0) {
     let swaps = 0;
     const updatedVehicles = next.vehicles.map((v) => {
-      if ((v.driver.fatigue ?? 0) < 78) return v;
+      const fatigue = v.driver.fatigue ?? 0;
+      if (fatigue < 72) return v;
       const hub = next.hubs.find((h) => h.cityId === v.currentCityId);
       if (v.status === 'idle' && hub && hub.level >= 2) {
         swaps += 1;
         return { ...v, driver: { ...v.driver, fatigue: 0 } };
       }
-      if (v.status === 'idle' && (v.driver.fatigue ?? 0) >= 82) {
+      if (v.status === 'idle' && fatigue >= 78) {
         swaps += 1;
-        return { ...v, driver: { ...v.driver, fatigue: Math.max(20, (v.driver.fatigue ?? 0) - 45) } };
+        return { ...v, driver: { ...v.driver, fatigue: Math.max(15, fatigue - 50) } };
       }
       return v;
     });
@@ -1312,49 +1342,172 @@ export function runLateGameTick(
     }
   }
 
-  // Manager 3: Dispatch Coordinator — auto-assign idle vehicles to accepted Mega Projects & spot contracts
+  // Manager 3: Dispatch Coordinator — smart autonomous fleet routing (profit/hr, specialty, urgency, hub repositioning)
   const dispIdx = managers.findIndex((m) => m.role === 'dispatch' && m.hired && m.enabled);
-  if (dispIdx >= 0 && next.cashInr > 120000) {
+  if (dispIdx >= 0 && next.cashInr > 90000) {
+    const effectiveFuelPrices = getEffectiveFuelPricesMap(next);
+    const idleCount = next.vehicles.filter((v) => v.status === 'idle' && !v.activeTripId).length;
+    const maxDispatchPerTick = Math.max(3, Math.min(8, Math.ceil(idleCount * 0.5)));
+
+    const scoreSpotContract = (v: OwnedVehicle, c: Contract): number => {
+      const spec = VEHICLE_MAP[v.catalogId];
+      if (!spec) return -Infinity;
+      const origHub = next.hubs.find((h) => h.cityId === c.originCityId);
+      const depotDisc = origHub ? (origHub.level >= 3 ? 0.14 : origHub.level === 2 ? 0.09 : 0.05) : 0;
+      const est = estimateTripCosts({
+        vehicle: v,
+        distanceKm: c.distanceKm,
+        fuelPricesInr: effectiveFuelPrices,
+        originCityId: c.originCityId,
+        destCityId: c.destinationCityId,
+        worldEvents: next.worldEvents,
+        isInternational: c.isInternational,
+      });
+      const pickupKm =
+        v.currentCityId === c.originCityId
+          ? 0
+          : calculateTerrainDistanceKm(v.currentCityId, c.originCityId, spec.mode).distanceKm;
+      const pickupEst =
+        pickupKm > 0
+          ? estimateTripCosts({
+              vehicle: v,
+              distanceKm: pickupKm,
+              fuelPricesInr: effectiveFuelPrices,
+              originCityId: v.currentCityId,
+              destCityId: c.originCityId,
+              worldEvents: next.worldEvents,
+            })
+          : null;
+
+      const totalFuel = Math.round((est.fuelCostInr + (pickupEst?.fuelCostInr ?? 0)) * (1 - depotDisc));
+      const totalTolls = est.tollCostInr + (pickupEst?.tollCostInr ?? 0);
+      const totalFees = (c.customsFeeInr ?? 0) + (c.eWayBillFeeInr ?? 0);
+      const totalEtaHours = est.etaHours + (pickupEst?.etaHours ?? 0) + (spec.mode === 'air' ? 0.9 : spec.mode === 'sea' ? 2.8 : spec.mode === 'rail' ? 1.6 : 0.65);
+
+      // Avoid Express SLA late penalties automatically
+      if (c.isExpressSla && totalEtaHours > c.deadlineHours * 0.98) {
+        return -Infinity;
+      }
+
+      const esgBonus =
+        c.isEsgEligible && (spec.isEv || spec.fuelType === 'electric_rail' || spec.mode === 'sea')
+          ? Math.round(c.payoutInr * ((c.esgBonusPct ?? 12) / 100))
+          : 0;
+      const specialtyMatch = Boolean(c.requiredSpecialty && spec.specialty === c.requiredSpecialty);
+      const specialtyBonus = specialtyMatch ? 1.25 : 1.0;
+
+      const netProfit = c.payoutInr + esgBonus - totalFuel - totalTolls - totalFees;
+      if (netProfit <= 0) return -Infinity; // never dispatch money-losing orders
+
+      // Capacity utilization bonus (avoid wasting a 40t trailer on a 2t job if better jobs exist)
+      const utilRatio =
+        c.kind === 'passenger'
+          ? Math.min(1, c.requiredCapacityPax / Math.max(1, spec.capacityPax))
+          : Math.min(1, c.requiredCapacityKg / Math.max(1, spec.capacityKg));
+      const utilFactor = 0.72 + utilRatio * 0.35;
+
+      // Network / demand positioning factor
+      const destCity = CITY_MAP[c.destinationCityId];
+      const toOwnedHub = next.hubs.some((h) => h.cityId === c.destinationCityId);
+      const destDemand = destCity?.demandScore ?? 60;
+      const positionFactor = toOwnedHub
+        ? 1.22
+        : destDemand >= 78
+        ? 1.1
+        : destDemand < 58
+        ? 0.8
+        : 1.0;
+
+      const profitPerHour = netProfit / Math.max(1.5, totalEtaHours);
+      const returnHubBonus =
+        v.returnPolicy === 'prefer_hub_backhaul' && v.currentCityId !== v.homeHubId && toOwnedHub
+          ? 1.35
+          : 1.0;
+      const directOfferBonus = c.isDirectOffer ? 1.12 : 1.0;
+
+      return profitPerHour * specialtyBonus * utilFactor * positionFactor * returnHubBonus * directOfferBonus;
+    };
+
     let dispatchedCount = 0;
     for (const v of [...next.vehicles]) {
       if (v.status !== 'idle' || v.condition < 30 || v.activeTripId) continue;
       const spec = VEHICLE_MAP[v.catalogId];
-      if (spec?.isEv && (v.batteryPct ?? 100) < 25) continue;
+      if (!spec) continue;
+      if (spec.isEv && (v.batteryPct ?? 100) < 25) continue;
 
-      // Priority 1: Accepted Mega Projects with remaining tonnage (helps beat deadlines & avoid fines)
+      // Priority 1: Accepted Mega Projects with remaining tonnage, ranked by deadline urgency
       const matchingProjects = (next.activeProjects ?? [])
         .filter((p) => {
           if (p.status !== 'active') return false;
           const remaining = p.totalTonnes - p.deliveredTonnes - p.inTransitTonnes;
           return remaining > 0 && canVehicleRunProject(v, p).ok;
         })
-        .sort((a, b) => a.deadlineAtHours - b.deadlineAtHours);
+        .sort((a, b) => {
+          const cap = Math.max(0.5, spec.capacityKg / 1000);
+          const aTripsLeft = Math.max(1, Math.ceil((a.totalTonnes - a.deliveredTonnes - a.inTransitTonnes) / cap));
+          const bTripsLeft = Math.max(1, Math.ceil((b.totalTonnes - b.deliveredTonnes - b.inTransitTonnes) / cap));
+          const aSlack = (a.deadlineAtHours - next.simHours) / aTripsLeft;
+          const bSlack = (b.deadlineAtHours - next.simHours) / bTripsLeft;
+          return aSlack - bSlack;
+        });
 
       if (matchingProjects.length > 0) {
         const res = assignVehicleToProject(next, matchingProjects[0].id, v.uid);
         if (!res.error) {
           next = res.state;
           dispatchedCount += 1;
-          if (dispatchedCount >= 2) break; // gentle throttle per tick
+          if (dispatchedCount >= maxDispatchPerTick) break;
           continue;
         }
       }
 
-      // Priority 2: Profitable spot contracts matching return policy
-      const candidates = next.contracts
+      // Priority 2: Best net-profit/hr spot contract respecting return policy & specialty
+      const scored = next.contracts
         .filter((c) => c.expiresAtHours > next.simHours && callbacks.canVehicleTakeContract(v, c, next.hubs).ok)
-        .sort((a, b) => b.payoutInr - a.payoutInr);
-      let chosen = candidates[0];
-      if (v.returnPolicy === 'prefer_hub_backhaul' && v.currentCityId !== v.homeHubId) {
-        const hubLoad = candidates.find((c) => next.hubs.some((h) => h.cityId === c.destinationCityId));
-        if (hubLoad) chosen = hubLoad;
-      }
-      if (chosen) {
-        const res = callbacks.dispatchContract(next, chosen.id, v.uid);
+        .map((c) => ({ contract: c, score: scoreSpotContract(v, c) }))
+        .filter((x) => Number.isFinite(x.score) && x.score > 0)
+        .sort((a, b) => b.score - a.score);
+
+      if (scored.length > 0) {
+        const res = callbacks.dispatchContract(next, scored[0].contract.id, v.uid);
         if (!res.error) {
           next = res.state;
           dispatchedCount += 1;
-          if (dispatchedCount >= 2) break; // gentle throttle per tick
+          if (dispatchedCount >= maxDispatchPerTick) break;
+          continue;
+        }
+      }
+
+      // Priority 3: Smart autonomous hub repositioning if stuck idle away from all hubs with no profitable load
+      const isAtAnyHub = next.hubs.some((h) => h.cityId === v.currentCityId);
+      if (!isAtAnyHub && callbacks.relocateVehicle && next.cashInr > 350000 && next.hubs.length > 0) {
+        // Prefer an owned hub that hosts an active accepted Mega Project matching this vehicle, else nearest owned hub
+        const targetProjectHub = (next.activeProjects ?? []).find(
+          (p) =>
+            p.status === 'active' &&
+            p.totalTonnes - p.deliveredTonnes - p.inTransitTonnes > 0 &&
+            p.allowedModes.includes(spec.mode) &&
+            spec.capacityKg > 0 &&
+            next.hubs.some((h) => h.cityId === p.originCityId)
+        );
+        const destHubId = targetProjectHub
+          ? targetProjectHub.originCityId
+          : [...next.hubs].sort(
+              (a, b) =>
+                calculateTerrainDistanceKm(v.currentCityId, a.cityId, spec.mode).distanceKm -
+                calculateTerrainDistanceKm(v.currentCityId, b.cityId, spec.mode).distanceKm
+            )[0]?.cityId;
+
+        if (destHubId && destHubId !== v.currentCityId) {
+          const dist = calculateTerrainDistanceKm(v.currentCityId, destHubId, spec.mode).distanceKm;
+          if (dist > 0 && dist <= 900) {
+            const res = callbacks.relocateVehicle(next, v.uid, destHubId);
+            if (!res.error) {
+              next = res.state;
+              dispatchedCount += 1;
+              if (dispatchedCount >= maxDispatchPerTick) break;
+            }
+          }
         }
       }
     }

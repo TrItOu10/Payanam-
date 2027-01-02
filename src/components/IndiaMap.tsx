@@ -23,6 +23,7 @@ import { VEHICLE_MAP } from '../data/vehicles';
 import { ActiveTrip, City, Contract, GameState, MapMode } from '../types/game';
 import { computeRoutePreview } from '../engine/lateGame';
 import { getCityOutboundDemand } from '../engine/simulation';
+import { getRouteDemand, getRouteDemandStroke } from '../engine/routeDemand';
 import { CitySheet } from './CitySheet';
 import { RoutePreviewOverlay } from './RoutePreviewOverlay';
 
@@ -40,7 +41,7 @@ interface Props {
   onOpenInternational: () => void;
 }
 
-type LayerMode = 'all' | 'road' | 'rail' | 'sea' | 'air';
+type LayerMode = 'all' | 'road' | 'bus' | 'rail' | 'sea' | 'air';
 
 const INDIA_VB = { width: 820, height: 900 };
 const WORLD_VB = { width: 1000, height: 540 };
@@ -477,15 +478,23 @@ export function IndiaMap({
 
     return baseList.filter((c) => {
       if (hubByCity[c.id] || c.id === selectedCityId) return true;
-      if (layer === 'rail') return Boolean(c.railHub || c.hasRailHub || c.crossBorderRailLink);
-      if (layer === 'sea') return Boolean(c.isPort || c.isDeepwaterPort);
-      if (layer === 'air') return Boolean(c.hasAirport || c.isInternationalAirport);
-      if (layer === 'road') return !c.isInternational && !c.isIsland;
-      // Smart decluttering: hide unowned Tier 3 cities unless zoomed past threshold
-      if (mapMode === 'india' && c.tier === 3 && zoom < 1.85) return false;
+      // Keep compatible cities visible even at lower zoom when a mode filter is active; gently dim incompatible dots instead of hiding them
+      if (layer === 'all' && mapMode === 'india' && c.tier === 3 && zoom < 1.85) return false;
       return true;
     });
   }, [mapMode, hubByCity, selectedCityId, layer, zoom]);
+
+  const isCityCompatibleWithLayer = useCallback(
+    (c: City, mode: LayerMode): boolean => {
+      if (mode === 'all') return true;
+      if (mode === 'rail') return Boolean(c.railHub || c.hasRailHub || c.crossBorderRailLink);
+      if (mode === 'sea') return Boolean(c.isPort || c.isDeepwaterPort);
+      if (mode === 'air') return Boolean(c.hasAirport || c.isInternationalAirport);
+      if (mode === 'bus') return !c.isInternational && !c.isIsland;
+      return !c.isInternational && !c.isIsland; // road / trucks
+    },
+    []
+  );
 
   const searchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -697,9 +706,11 @@ export function IndiaMap({
   const getDotColor = (city: City, isHovered: boolean, isSelected: boolean) => {
     if (isHovered || isSelected) return '#F8FAFC';
     if (city.isInternational) return '#38BDF8';
-    if (layer === 'rail' && city.railHub) return '#A78BFA';
-    if (layer === 'sea' && city.isPort) return '#22D3EE';
-    if (layer === 'air' && city.hasAirport) return '#38BDF8';
+    if (layer === 'rail' && (city.railHub || city.hasRailHub || city.crossBorderRailLink)) return '#A78BFA';
+    if (layer === 'sea' && (city.isPort || city.isDeepwaterPort)) return '#22D3EE';
+    if (layer === 'air' && (city.hasAirport || city.isInternationalAirport)) return '#38BDF8';
+    if (layer === 'bus' && !city.isIsland && !city.isInternational) return '#10B981';
+    if (layer === 'road' && !city.isIsland && !city.isInternational) return '#F59E0B';
     return city.tier === 1 ? '#CBD5E1' : city.tier === 2 ? '#94A3B8' : '#55657D';
   };
 
@@ -813,10 +824,11 @@ export function IndiaMap({
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5 bg-[#0D1420]/90 backdrop-blur-sm border border-slate-800 rounded-lg p-0.5 w-fit overflow-x-auto max-w-full">
+          <div className="flex items-center gap-0.5 bg-[#0D1420]/90 backdrop-blur-sm border border-slate-800 rounded-lg p-0.5 w-fit overflow-x-auto max-w-full no-scrollbar">
             {[
               { id: 'all' as LayerMode, label: 'All' },
-              { id: 'road' as LayerMode, label: 'Road' },
+              { id: 'road' as LayerMode, label: 'Road / Trucks' },
+              { id: 'bus' as LayerMode, label: 'Buses' },
               { id: 'rail' as LayerMode, label: 'Rail' },
               { id: 'sea' as LayerMode, label: 'Sea' },
               { id: 'air' as LayerMode, label: 'Air' },
@@ -825,7 +837,7 @@ export function IndiaMap({
                 key={item.id}
                 type="button"
                 onClick={() => setLayer(item.id)}
-                className={`px-2.5 py-1 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   layer === item.id ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -1090,13 +1102,13 @@ export function IndiaMap({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   pointerEvents="none"
-                  opacity={layer === 'sea' || layer === 'air' ? 0.28 : layer === 'road' ? 1 : 0.88}
+                  opacity={layer === 'sea' || layer === 'air' || layer === 'rail' ? 0.2 : layer === 'road' || layer === 'bus' ? 1 : 0.85}
                 >
                   {/* Secondary Regional & Feeder Highways */}
                   <g
-                    stroke={layer === 'road' ? '#4F6D91' : '#314A68'}
-                    strokeWidth={(layer === 'road' ? 1.25 : 0.9) * invScale}
-                    strokeOpacity={layer === 'road' ? 0.82 : 0.58}
+                    stroke={layer === 'bus' ? '#1E5E4F' : layer === 'road' ? '#4F6D91' : '#314A68'}
+                    strokeWidth={(layer === 'road' || layer === 'bus' ? 1.25 : 0.9) * invScale}
+                    strokeOpacity={layer === 'road' || layer === 'bus' ? 0.82 : 0.58}
                   >
                     {BACKDROP_HIGHWAYS.filter((hw) => hw.tier === 'secondary').map((hw) => {
                       const d = hw.points
@@ -1111,9 +1123,9 @@ export function IndiaMap({
                   </g>
                   {/* Primary National Highways & Expressways */}
                   <g
-                    stroke={layer === 'road' ? '#F59E0B' : '#45668C'}
-                    strokeWidth={(layer === 'road' ? 1.85 : 1.35) * invScale}
-                    strokeOpacity={layer === 'road' ? 0.72 : 0.78}
+                    stroke={layer === 'bus' ? '#10B981' : layer === 'road' ? '#F59E0B' : '#45668C'}
+                    strokeWidth={(layer === 'road' || layer === 'bus' ? 1.85 : 1.35) * invScale}
+                    strokeOpacity={layer === 'road' || layer === 'bus' ? 0.72 : 0.78}
                   >
                     {BACKDROP_HIGHWAYS.filter((hw) => hw.tier !== 'secondary').map((hw) => {
                       const d = hw.points
@@ -1202,6 +1214,12 @@ export function IndiaMap({
             {/* Active Trips (Curved great-circle for Air, Sea-lane waypoints for Sea) */}
             <g>
               {state.activeTrips.map((trip) => {
+                // Filter active transit lines & moving icons strictly by selected mode filter
+                if (layer !== 'all') {
+                  if (layer === 'bus' && !(trip.mode === 'road' && trip.kind === 'passenger')) return null;
+                  if (layer === 'road' && !(trip.mode === 'road' && trip.kind !== 'passenger')) return null;
+                  if ((layer === 'rail' || layer === 'sea' || layer === 'air') && trip.mode !== layer) return null;
+                }
                 const origCity = CITY_MAP[trip.originCityId];
                 const destCity = CITY_MAP[trip.destinationCityId];
                 if (!origCity || !destCity) return null;
@@ -1239,6 +1257,19 @@ export function IndiaMap({
                   state.activeTrips.length >= 16 ? Math.round(rawRatio * 100) / 100 : rawRatio;
                 const pos = interpolatePolyline(pts, ratio);
 
+                const routeDemand = getRouteDemand({
+                  originCityId: trip.cargoOriginCityId ?? trip.originCityId,
+                  destCityId: trip.cargoDestinationCityId ?? trip.destinationCityId,
+                  mode: trip.mode,
+                  kind: trip.kind === 'reposition' ? undefined : trip.kind,
+                  simHours: state.simHours,
+                  worldEvents: state.worldEvents,
+                  activeTrips: state.activeTrips,
+                  hubs: state.hubs,
+                });
+                const demandLevel = trip.routeDemandLevel ?? routeDemand.level;
+                const demandStroke = getRouteDemandStroke(demandLevel);
+
                 const strokeColor = trip.breakdownPaused
                   ? '#EF4444'
                   : trip.phase === 'charging'
@@ -1266,16 +1297,23 @@ export function IndiaMap({
                   .join(' ');
                 const vehicle = state.vehicles.find((v) => v.uid === trip.vehicleUid);
                 const spec = vehicle ? VEHICLE_MAP[vehicle.catalogId] : null;
-                const titleText = `${spec?.name ?? 'Vehicle'} (${trip.phase.replace(/_/g, ' ')}) · ${Math.round(rawRatio * 100)}% → ${destCity.name}`;
+                const titleText = `${spec?.name ?? 'Vehicle'} (${trip.phase.replace(/_/g, ' ')}) · ${demandLevel} ${routeDemand.multiplier.toFixed(1)}× · ${Math.round(rawRatio * 100)}% → ${destCity.name}`;
 
                 return (
                   <g key={trip.id}>
-                    <path d={d} fill="none" stroke={strokeColor} strokeWidth={2.0 * invScale} strokeOpacity="0.22" />
                     <path
                       d={d}
                       fill="none"
                       stroke={strokeColor}
-                      strokeWidth={2.0 * invScale}
+                      strokeWidth={(demandLevel === 'Surge' ? 4.6 : demandLevel === 'High' ? 3.2 : 2.0) * invScale}
+                      strokeOpacity={demandStroke.glowOpacity}
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={2.0 * demandStroke.widthMult * invScale}
                       strokeDasharray={`${trip.mode === 'air' ? 4 * invScale : 6 * invScale} ${5 * invScale}`}
                       className="animate-route-dash"
                     />
@@ -1367,11 +1405,14 @@ export function IndiaMap({
                 const isHovered = hoveredCityId === city.id;
                 const idleCount = idleCountByCity[city.id] ?? 0;
                 const showLabel = shouldShowLabel(city);
+                const isCompatible = isCityCompatibleWithLayer(city, layer);
+                const dotOpacity = layer === 'all' || isCompatible || isSelected || isHovered || isHQ ? 1 : 0.22;
 
                 return (
                   <g
                     key={city.id}
                     transform={`translate(${pt.x}, ${pt.y})`}
+                    opacity={dotOpacity}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!dragRef.current.moved) {

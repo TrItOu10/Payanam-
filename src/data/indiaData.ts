@@ -220,6 +220,60 @@ export const CITIES: Omit<City, 'country' | 'stateOrRegion'>[] = [
   // ===================== ISLAND TERRITORIES =====================
   { id: 'port_blair', name: 'Port Blair', state: 'Andaman & Nicobar', region: 'Islands', tier: 3, lat: 11.6234, lon: 92.7265, industries: ['Island Supplies', 'Marine Cargo', 'Tourism'], demandScore: 60, hubCostInr: 720000, coastal: true, isPort: true, hasAirport: true },
   { id: 'kavaratti', name: 'Kavaratti', state: 'Lakshadweep', region: 'Islands', tier: 3, lat: 10.5593, lon: 72.6358, industries: ['Coir & Tuna', 'Island Cargo', 'Tourism'], demandScore: 46, hubCostInr: 680000, coastal: true, isPort: true },
+
+  // ===================== EXPANDED INDUSTRIAL, PORT & DISTRICT HUBS =====================
+  // Tamil Nadu & Kerala
+  { id: 'ranipet', name: 'Ranipet', state: 'Tamil Nadu', region: 'South', tier: 3, lat: 12.9277, lon: 79.3330, industries: ['Auto Components', 'Leather', 'Chemicals'], demandScore: 68, hubCostInr: 520000 },
+  { id: 'kumbakonam', name: 'Kumbakonam', state: 'Tamil Nadu', region: 'South', tier: 3, lat: 10.9617, lon: 79.3881, industries: ['Brassware', 'Delta Agro', 'Silk'], demandScore: 54, hubCostInr: 440000 },
+  { id: 'pollachi', name: 'Pollachi', state: 'Tamil Nadu', region: 'South', tier: 3, lat: 10.6609, lon: 77.0048, industries: ['Coconut & Coir', 'Jaggery', 'Ghat Agro'], demandScore: 58, hubCostInr: 450000, ghat: true },
+  { id: 'nagercoil', name: 'Nagercoil', state: 'Tamil Nadu', region: 'South', tier: 3, lat: 8.1833, lon: 77.4119, industries: ['Rubber', 'Wind Parts', 'Fisheries'], demandScore: 55, hubCostInr: 450000, coastal: true },
+  { id: 'wayanad', name: 'Kalpetta (Wayanad)', state: 'Kerala', region: 'South', tier: 3, lat: 11.6085, lon: 76.0830, industries: ['Coffee & Pepper', 'Spices', 'Cold Chain'], demandScore: 53, hubCostInr: 460000, ghat: true },
+  { id: 'pathanamthitta', name: 'Pathanamthitta', state: 'Kerala', region: 'South', tier: 3, lat: 9.2648, lon: 76.7870, industries: ['Natural Rubber', 'Spices', 'Pilgrim Travel'], demandScore: 52, hubCostInr: 450000, ghat: true },
+  { id: 'vizhinjam', name: 'Vizhinjam Port', state: 'Kerala', region: 'South', tier: 2, lat: 8.3778, lon: 76.9936, industries: ['Deepwater Transshipment', 'Containers', 'Marine'], demandScore: 82, hubCostInr: 780000, coastal: true, isPort: true },
+
+  // Karnataka, Telangana & Andhra Pradesh
+  { id: 'kolar', name: 'Kolar', state: 'Karnataka', region: 'South', tier: 3, lat: 13.1363, lon: 78.1291, industries: ['EV Assembly', 'Dairy', 'Tomatoes'], demandScore: 63, hubCostInr: 490000 },
+  { id: 'hassan', name: 'Hassan', state: 'Karnataka', region: 'South', tier: 3, lat: 13.0068, lon: 76.1004, industries: ['Coffee', 'Potatoes', 'Rail Freight'], demandScore: 57, hubCostInr: 470000, ghat: true, hasRailHub: true },
+  { id: 'chikkamagaluru', name: 'Chikkamagaluru', state: 'Karnataka', region: 'South', tier: 3, lat: 13.3161, lon: 75.7720, industries: ['Arabica Coffee', 'Pepper', 'Tourism'], demandScore: 53, hubCostInr: 460000, ghat: true },
+  { id: 'raichur', name: 'Raichur', state: 'Karnataka', region: 'South', tier: 3, lat: 16.2076, lon: 77.3463, industries: ['Cotton', 'Rice', 'Thermal Power'], demandScore: 58, hubCostInr: 470000, hasRailHub: true },
+  { id: 'bidar', name: 'Bidar', state: 'Karnataka', region: 'South', tier: 3, lat: 17.9104, lon: 77.5199, industries: ['Pulses', 'Agro Goods', 'Bidri Craft'], demandScore: 52, hubCostInr: 440000 },
+  { id: 'karwar', name: 'Karwar', state: 'Karnataka', region: 'South', tier: 3, lat: 14.8136, lon: 74.1297, industries: ['Coastal Port', 'Seafood', 'Konkan Rail'], demandScore: 58, hubCostInr: 490000, coastal: true, ghat: true, isPort: true, hasRailHub: true },
+  { id: 'mahbubnagar', name: 'Mahbubnagar', state: 'Telangana', region: 'South', tier: 3, lat: 16.7488, lon: 78.0035, industries: ['Cotton', 'Seeds', 'Logistics Hub'], demandScore: 54, hubCostInr: 440000 },
+  { id: 'adilabad', name: 'Adilabad', state: 'Telangana', region: 'South', tier: 3, lat: 19.6641, lon: 78.5320, industries: ['Cotton', 'Cement', 'Timber'], demandScore: 53, hubCostInr: 440000 },
+  { id: 'chittoor', name: 'Chittoor', state: 'Andhra Pradesh', region: 'South', tier: 3, lat: 13.2172, lon: 79.1003, industries: ['Mango Pulp', 'Dairy', 'Auto Parts'], demandScore: 60, hubCostInr: 470000 },
+  { id: 'eluru', name: 'Eluru', state: 'Andhra Pradesh', region: 'South', tier: 3, lat: 16.7107, lon: 81.0952, industries: ['Aquaculture', 'Rice', 'Carpets'], demandScore: 55, hubCostInr: 450000 },
+  { id: 'machilipatnam', name: 'Machilipatnam', state: 'Andhra Pradesh', region: 'South', tier: 3, lat: 16.1809, lon: 81.1303, industries: ['Port Cargo', 'Kalamkari', 'Seafood'], demandScore: 57, hubCostInr: 480000, coastal: true, isPort: true },
+  { id: 'srikakulam', name: 'Srikakulam', state: 'Andhra Pradesh', region: 'South', tier: 3, lat: 18.2949, lon: 83.8938, industries: ['Cashews', 'Pharma', 'Coastal Agro'], demandScore: 54, hubCostInr: 440000, coastal: true },
+
+  // Maharashtra & Gujarat
+  { id: 'ahmednagar', name: 'Ahilyanagar (Ahmednagar)', state: 'Maharashtra', region: 'West', tier: 3, lat: 19.0948, lon: 74.7480, industries: ['Sugar', 'Dairy', 'Auto Ancillaries'], demandScore: 62, hubCostInr: 490000 },
+  { id: 'latur', name: 'Latur', state: 'Maharashtra', region: 'West', tier: 3, lat: 18.4088, lon: 76.5604, industries: ['Soybean', 'Pulses', 'Rail Coach Parts'], demandScore: 58, hubCostInr: 470000, hasRailHub: true },
+  { id: 'chandrapur', name: 'Chandrapur', state: 'Maharashtra', region: 'West', tier: 3, lat: 19.9615, lon: 79.2961, industries: ['Coal', 'Cement', 'Thermal Power'], demandScore: 64, hubCostInr: 500000, hasRailHub: true },
+  { id: 'dhule', name: 'Dhule', state: 'Maharashtra', region: 'West', tier: 3, lat: 20.9042, lon: 74.7749, industries: ['Cotton', 'Edible Oil', 'NH-52 Junction'], demandScore: 59, hubCostInr: 470000 },
+  { id: 'vapi', name: 'Vapi', state: 'Gujarat', region: 'West', tier: 2, lat: 20.3893, lon: 72.9106, industries: ['Chemicals', 'Paper & Packaging', 'Pharma'], demandScore: 81, hubCostInr: 640000, hasRailHub: true },
+  { id: 'valsad', name: 'Valsad', state: 'Gujarat', region: 'West', tier: 3, lat: 20.5992, lon: 72.9342, industries: ['Mangoes', 'Chemicals', 'Horticulture'], demandScore: 60, hubCostInr: 480000, coastal: true },
+  { id: 'porbandar', name: 'Porbandar', state: 'Gujarat', region: 'West', tier: 3, lat: 21.6417, lon: 69.6293, industries: ['Soda Ash', 'Seafood', 'Port Cargo'], demandScore: 60, hubCostInr: 500000, coastal: true, isPort: true },
+  { id: 'surendranagar', name: 'Surendranagar', state: 'Gujarat', region: 'West', tier: 3, lat: 22.7284, lon: 71.6370, industries: ['Cotton', 'Salt', 'Ceramics'], demandScore: 58, hubCostInr: 470000 },
+
+  // North & Central
+  { id: 'bhiwadi', name: 'Bhiwadi', state: 'Rajasthan', region: 'North', tier: 2, lat: 28.2096, lon: 76.8606, industries: ['Auto OEM', 'Steel', 'NCR Logistics'], demandScore: 80, hubCostInr: 640000 },
+  { id: 'neemrana', name: 'Neemrana', state: 'Rajasthan', region: 'North', tier: 3, lat: 27.9889, lon: 76.3822, industries: ['Japanese Ind. Zone', 'Electronics', 'Auto'], demandScore: 69, hubCostInr: 540000 },
+  { id: 'mathura', name: 'Mathura', state: 'Uttar Pradesh', region: 'North', tier: 3, lat: 27.4924, lon: 77.6737, industries: ['Refinery Fuel', 'Dairy', 'Pilgrim Travel'], demandScore: 68, hubCostInr: 530000, hasRailHub: true },
+  { id: 'firozabad', name: 'Firozabad', state: 'Uttar Pradesh', region: 'North', tier: 3, lat: 27.1591, lon: 78.3957, industries: ['Glassware', 'Bottles', 'Packaging'], demandScore: 58, hubCostInr: 470000 },
+  { id: 'saharanpur', name: 'Saharanpur', state: 'Uttar Pradesh', region: 'North', tier: 3, lat: 29.9680, lon: 77.5552, industries: ['Woodcraft', 'Sugar', 'Paper'], demandScore: 59, hubCostInr: 480000, hasRailHub: true },
+  { id: 'ratlam', name: 'Ratlam', state: 'Madhya Pradesh', region: 'Central', tier: 3, lat: 23.3315, lon: 75.0367, industries: ['Rail Junction', 'Namkeen & Spices', 'Agro'], demandScore: 61, hubCostInr: 490000, hasRailHub: true },
+  { id: 'dewas', name: 'Dewas', state: 'Madhya Pradesh', region: 'Central', tier: 3, lat: 22.9676, lon: 76.0534, industries: ['Pharma', 'Auto Parts', 'Soybean'], demandScore: 63, hubCostInr: 500000 },
+  { id: 'satna', name: 'Satna', state: 'Madhya Pradesh', region: 'Central', tier: 3, lat: 24.6005, lon: 80.8322, industries: ['Cement', 'Limestone', 'Bulk Rail'], demandScore: 62, hubCostInr: 490000, hasRailHub: true },
+  { id: 'singrauli', name: 'Singrauli', state: 'Madhya Pradesh', region: 'Central', tier: 3, lat: 24.1992, lon: 82.6645, industries: ['Thermal Coal', 'Power Equip', 'Bulk Freight'], demandScore: 64, hubCostInr: 510000, hasRailHub: true },
+  { id: 'korba', name: 'Korba', state: 'Chhattisgarh', region: 'Central', tier: 3, lat: 22.3595, lon: 82.7501, industries: ['Aluminium', 'Coal', 'Heavy Power'], demandScore: 65, hubCostInr: 510000, hasRailHub: true },
+
+  // East & Northeast
+  { id: 'berhampur', name: 'Berhampur', state: 'Odisha', region: 'East', tier: 3, lat: 19.3150, lon: 84.7941, industries: ['Silk', 'Seafood', 'Coastal Trade'], demandScore: 56, hubCostInr: 460000, coastal: true },
+  { id: 'balasore', name: 'Balasore', state: 'Odisha', region: 'East', tier: 3, lat: 21.4934, lon: 86.9135, industries: ['Aquaculture', 'Tyres', 'NH-16 Freight'], demandScore: 59, hubCostInr: 470000, coastal: true, hasRailHub: true },
+  { id: 'puri', name: 'Puri', state: 'Odisha', region: 'East', tier: 3, lat: 19.8135, lon: 85.8312, industries: ['Pilgrim Travel', 'Seafood', 'Tourism'], demandScore: 58, hubCostInr: 460000, coastal: true },
+  { id: 'tinsukia', name: 'Tinsukia', state: 'Assam', region: 'Northeast', tier: 3, lat: 27.4922, lon: 95.3468, industries: ['Assam Tea', 'Oil & Gas', 'NE Railhead'], demandScore: 58, hubCostInr: 500000, hasRailHub: true },
+  { id: 'tezpur', name: 'Tezpur', state: 'Assam', region: 'Northeast', tier: 3, lat: 26.6528, lon: 92.7926, industries: ['Tea', 'Defence Supply', 'Agro Goods'], demandScore: 53, hubCostInr: 480000 },
+  { id: 'bongaigaon', name: 'Bongaigaon', state: 'Assam', region: 'Northeast', tier: 3, lat: 26.5015, lon: 90.5580, industries: ['Refinery Fuel', 'Petrochem', 'Rail Gateway'], demandScore: 60, hubCostInr: 500000, hasRailHub: true },
 ];
 
 const ENRICHED_RAW_CITIES: City[] = CITIES.map((c) => ({

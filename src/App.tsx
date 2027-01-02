@@ -49,7 +49,8 @@ import {
   setMaintenanceThreshold,
   toggleManager,
 } from './engine/lateGame';
-import { generateContract } from './data/contracts';
+import { ensureBalancedModeContracts, ensureGuaranteedLocalContracts, generateContract } from './data/contracts';
+import { isCategoryUnlocked } from './data/vehicles';
 import { clearGameStorage, loadGameFromStorage, saveGameToStorage } from './engine/storage';
 import {
   isMuted,
@@ -98,7 +99,6 @@ export default function App() {
   const [negotiateContractId, setNegotiateContractId] = useState<string | null>(null);
   const [previewContract, setPreviewContract] = useState<Contract | null>(null);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
-  const [backhaulModalOpen, setBackhaulModalOpen] = useState(false);
   const [recapModalOpen, setRecapModalOpen] = useState(false);
 
   const handleUpdateNotifPrefs = useCallback((next: NotificationPrefs) => {
@@ -200,7 +200,7 @@ export default function App() {
       shouldPauseForCritical ||
       shouldPauseForRecapModal ||
       recapModalOpen ||
-      backhaulModalOpen
+      Boolean(state.pendingBackhaul)
     ) {
       return;
     }
@@ -219,7 +219,7 @@ export default function App() {
     shouldPauseForCritical,
     shouldPauseForRecapModal,
     recapModalOpen,
-    backhaulModalOpen,
+    state?.pendingBackhaul,
   ]);
 
   const forceSave = useCallback((next: GameState) => {
@@ -474,7 +474,8 @@ export default function App() {
               onRefreshMarket={() => {
                 setState((prev) => {
                   if (!prev) return prev;
-                  const refreshed = Array.from({ length: 20 }, () =>
+                  const nw = calculateNetWorthInr(prev);
+                  let refreshed = Array.from({ length: 20 }, () =>
                     generateContract({
                       simHours: prev.simHours,
                       hubs: prev.hubs,
@@ -484,10 +485,32 @@ export default function App() {
                       international: prev.international,
                     })
                   );
+                  refreshed = ensureGuaranteedLocalContracts({
+                    contracts: refreshed,
+                    simHours: prev.simHours,
+                    hqCityId: prev.hqCityId,
+                    hubs: prev.hubs,
+                    vehicles: prev.vehicles,
+                    worldEvents: prev.worldEvents,
+                    reputation: prev.reputation,
+                    international: prev.international,
+                  });
+                  refreshed = ensureBalancedModeContracts({
+                    contracts: refreshed,
+                    simHours: prev.simHours,
+                    hubs: prev.hubs,
+                    vehicles: prev.vehicles,
+                    worldEvents: prev.worldEvents,
+                    reputation: prev.reputation,
+                    international: prev.international,
+                    railUnlocked: isCategoryUnlocked('rail', nw),
+                    seaUnlocked: isCategoryUnlocked('sea', nw),
+                    airUnlocked: isCategoryUnlocked('air', nw),
+                  });
                   return forceSave({
                     ...prev,
                     contracts: refreshed,
-                    toasts: pushToast(prev, 'info', 'Contracts Refreshed', '20 new tenders loaded across your network.'),
+                    toasts: pushToast(prev, 'info', 'Contracts Refreshed', `${refreshed.length} fresh tenders loaded across your network.`),
                   });
                 });
               }}
@@ -635,8 +658,8 @@ export default function App() {
         }
       />
 
-      {/* Optional Backhaul Modal — opened strictly on demand from Inbox, never forced */}
-      {backhaulModalOpen && state.pendingBackhaul && (
+      {/* Direct Return Load Decision Modal — shown immediately when a manual vehicle finishes away from home */}
+      {state.pendingBackhaul && (
         <BackhaulModal
           state={state}
           prompt={state.pendingBackhaul}
@@ -647,16 +670,13 @@ export default function App() {
             if (!res.error) {
               playDispatchSound();
               triggerHaptic('light');
-              setBackhaulModalOpen(false);
             }
           }}
           onReturnEmpty={(vehicleUid, homeHubId) => {
             handleActionResult(startReturnEmpty(state, vehicleUid, homeHubId));
-            setBackhaulModalOpen(false);
           }}
           onKeepParked={() => {
             setState((prev) => (prev ? forceSave(dismissBackhaulPrompt(prev)) : prev));
-            setBackhaulModalOpen(false);
           }}
         />
       )}
@@ -694,7 +714,6 @@ export default function App() {
           if (res.openBackhaul) {
             setState(forceSave(res.state));
             setInboxOpen(false);
-            setBackhaulModalOpen(true);
             return;
           }
           handleActionResult(res);
